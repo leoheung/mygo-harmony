@@ -129,7 +129,10 @@ func (b *backend) pumpQueue() {
 			return
 		}
 		for _, f := range queue {
-			f()
+			// The same guard the loop uses: a panic here would abort
+			// the process without a word, as this runs re-entrantly
+			// while callHost waits, outside the loop's recover.
+			b.guard(f)
 		}
 	}
 }

@@ -126,13 +126,28 @@ func (e *ohEngine) fbCandidates() []string {
 	for _, name := range fbPreferred {
 		add(name)
 	}
+	// Breadcrumb: if the device dies inside the enumeration, this is the
+	// last line in hilog, and the crash is in GetFamilyCount/GetFamilyName.
+	log.Printf("mygo: fallback listing families")
 	n := int(ohFontMgrGetFamilyCount(e.mgr))
 	for i := 0; i < n; i++ {
-		add(goString(ohFontMgrGetFamilyName(e.mgr, int32(i))))
+		p := ohFontMgrGetFamilyName(e.mgr, int32(i))
+		if p == nil {
+			continue
+		}
+		add(goString(p))
+		// The manager allocates the name; copy it, then give it back.
+		ohFontMgrDestroyFamilyName(p)
 	}
 	log.Printf("mygo: fallback families=%d %v", len(e.fbFamilies), e.fbFamilies)
 	return e.fbFamilies
 }
+
+// fbMaxProbes bounds how many families one rune tries. The preferred names
+// come first and cover the scripts the UI uses; past them the manager's own
+// list is a long tail of faces probing which only costs native matches and
+// typefaces. A rune not found within the bound is remembered as missing.
+const fbMaxProbes = 24
 
 // hasRune reports whether font (an OH_Drawing_Font) holds r, by shaping the
 // rune alone: a glyph id of 0 is .notdef, the box the user reads as "?".
@@ -167,13 +182,21 @@ func (e *ohEngine) fallbackFont(style Style, r rune) *Font {
 		return e.font(st)
 	}
 	e.fallbacks[r] = "" // remembered even when nothing matches: no re-probing
-	for _, family := range e.fbCandidates() {
+	for i, family := range e.fbCandidates() {
+		if i >= fbMaxProbes {
+			log.Printf("mygo: fallback %U -> none (probe cap %d)", r, fbMaxProbes)
+			return nil
+		}
 		st := style
 		st.Family = family
+		// Breadcrumbs around each native step: the last line in hilog
+		// before a native crash names the family and the step it died in.
+		log.Printf("mygo: fallback probe %U #%d %q match", r, i, family)
 		f := e.font(st)
 		if f == nil || f.native == 0 {
 			continue
 		}
+		log.Printf("mygo: fallback probe %U #%d %q shape", r, i, family)
 		if hasRune(e.fontFor(f, f.Size), r) {
 			log.Printf("mygo: fallback %U -> %q", r, family)
 			e.fallbacks[r] = family
@@ -469,6 +492,7 @@ func (e *ohEngine) systemFamilies() func() []FontFamily {
 				continue
 			}
 			name := goString(p)
+			ohFontMgrDestroyFamilyName(p)
 			out = append(out, FontFamily{Name: name})
 		}
 		return out

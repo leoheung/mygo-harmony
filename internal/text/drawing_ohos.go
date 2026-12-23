@@ -58,6 +58,7 @@ var (
 	ohTypefaceFromFile        func(*byte, int32) uintptr
 	ohFontMgrGetFamilyCount   func(uintptr) int32
 	ohFontMgrGetFamilyName    func(uintptr, int32) *byte
+	ohFontMgrDestroyFamilyName func(*byte)
 
 	ohBitmapCreate    func() uintptr
 	ohBitmapDestroy   func(uintptr)
@@ -117,6 +118,7 @@ func loadDrawing() error {
 		reg(&ohTypefaceFromFile, "OH_Drawing_TypefaceCreateFromFile")
 		reg(&ohFontMgrGetFamilyCount, "OH_Drawing_FontMgrGetFamilyCount")
 		reg(&ohFontMgrGetFamilyName, "OH_Drawing_FontMgrGetFamilyName")
+		reg(&ohFontMgrDestroyFamilyName, "OH_Drawing_FontMgrDestroyFamilyName")
 		reg(&ohBitmapCreate, "OH_Drawing_BitmapCreate")
 		reg(&ohBitmapDestroy, "OH_Drawing_BitmapDestroy")
 		reg(&ohBitmapBuild, "OH_Drawing_BitmapBuild")
