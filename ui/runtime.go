@@ -733,6 +733,18 @@ func newRuntime(view func(*context), h host) *engine {
 	rt.owner = weak.Make(rt)
 	rt.arena = &elementOwner{rt: rt}
 	rt.public = &Context{rt: rt, services: Services{owner: rt.owner}}
+	// OpenHarmony has no native popup menus (its backend's PopupMenu is
+	// inert), so draw menus in the window with the theme's look, the same
+	// popover the Select widget uses. This covers Menu, ContextMenu and the
+	// text editing menu consistently, and needs no host dialog delegate.
+	// ohos-go's runtime.GOOS is "linux" (see its zgoos_openharmony.go), so
+	// the platform must be detected with runtime.IsOpenharmony. Call the
+	// internal context method directly: the public Context wrapper's
+	// build() returns nil outside a frame, so it would silently do nothing here.
+	if runtime.IsOpenharmony {
+		rt.c.SetMenuPresentation(PopoverMenus)
+		platform.Diagf("mygo: menu presentation = PopoverMenus")
+	}
 	rt.handleChecks = developmentHandles
 	if statsOn {
 		rt.stats = newFrameStats(statsThreshold)
