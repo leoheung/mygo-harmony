@@ -466,6 +466,43 @@ struct Index {
           }
           native.resize(w, h, density);
         })
+        .onTouch((event: TouchEvent) => {
+          // A mouse's or a touchpad's press is the mouse's to carry: its
+          // moves drag, where a finger's pan.
+          if (event.sourceType === SourceType.Mouse) {
+            return;
+          }
+          const t = event.changedTouches[0];
+          if (t === undefined) {
+            return;
+          }
+          let phase = 1;
+          if (event.type === TouchType.Down) {
+            phase = 0;
+          } else if (event.type === TouchType.Up) {
+            phase = 2;
+          } else if (event.type === TouchType.Cancel) {
+            phase = 3;
+          }
+          native.touchId(0, phase, t.id, t.x, t.y, t.force);
+        })
+        .onMouse((event: MouseEvent) => {
+          let phase = 1;
+          if (event.action === MouseAction.Press) {
+            phase = 0;
+          } else if (event.action === MouseAction.Release) {
+            phase = 2;
+          } else if (event.action === MouseAction.Cancel) {
+            phase = 3;
+          }
+          let button = 0;
+          if (event.button === MouseButton.Right) {
+            button = 1;
+          } else if (event.button === MouseButton.Middle) {
+            button = 2;
+          }
+          native.mouseId(0, phase, event.x, event.y, button);
+        })
         .onAxisEvent((event: AxisEvent) => {
           if (event.action === AxisAction.UPDATE) {
             native.scrollId(0, event.getHorizontalAxisValue(), event.getVerticalAxisValue(), event.x, event.y);

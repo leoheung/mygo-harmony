@@ -108,44 +108,16 @@ static void OnFrameCB(OH_NativeXComponent *component, uint64_t timestamp, uint64
     mygo_frame();
 }
 
+// Touch and mouse input comes from the host's ArkTS pages, whose events
+// say what they came from (a mouse, a touchpad, a finger): the component's
+// own touch dispatch carries no such source, and a mouse's press moving
+// would land in the finger's scroll gestures. The callbacks of the
+// component's touch dispatch stay for the struct, and answer nothing.
+
 static void DispatchTouchEventCB(OH_NativeXComponent *component, void *window) {
-    OH_NativeXComponent_TouchEvent event;
-    if (OH_NativeXComponent_GetTouchEvent(component, window, &event) != 0 || event.numPoints == 0) {
-        return;
-    }
-    int phase = 1;
-    switch (event.type) {
-        case OH_NATIVEXCOMPONENT_DOWN: phase = 0; break;
-        case OH_NATIVEXCOMPONENT_UP: phase = 2; break;
-        case OH_NATIVEXCOMPONENT_CANCEL: phase = 3; break;
-        default: phase = 1; break;
-    }
-    mygo_touch_id(ComponentID(component), phase, (int)event.touchPoints[0].id,
-                  event.touchPoints[0].x / g_density, event.touchPoints[0].y / g_density, 0.0);
+    (void)component;
+    (void)window;
 }
-
-static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
-    OH_NativeXComponent_MouseEvent ev;
-    if (OH_NativeXComponent_GetMouseEvent(component, window, &ev) != 0) {
-        return;
-    }
-    int phase = 1;
-    switch (ev.action) {
-        case OH_NATIVEXCOMPONENT_MOUSE_PRESS: phase = 0; break;
-        case OH_NATIVEXCOMPONENT_MOUSE_RELEASE: phase = 2; break;
-        case OH_NATIVEXCOMPONENT_MOUSE_CANCEL: phase = 3; break;
-        default: phase = 1; break;
-    }
-    int button = 0;
-    if (ev.button == OH_NATIVEXCOMPONENT_RIGHT_BUTTON) {
-        button = 1;
-    } else if (ev.button == OH_NATIVEXCOMPONENT_MIDDLE_BUTTON) {
-        button = 2;
-    }
-    mygo_mouse_id(ComponentID(component), phase, ev.x / g_density, ev.y / g_density, button);
-}
-
-static void MouseHoverCB(OH_NativeXComponent *component, bool isHover) {}
 
 static void DispatchKeyEventCB(OH_NativeXComponent *component, void *window) {
     OH_NativeXComponent_KeyEvent *ev = nullptr;
@@ -164,11 +136,6 @@ static OH_NativeXComponent_Callback g_callback = {
     .OnSurfaceChanged = OnSurfaceChangedCB,
     .OnSurfaceDestroyed = OnSurfaceDestroyedCB,
     .DispatchTouchEvent = DispatchTouchEventCB,
-};
-
-static OH_NativeXComponent_MouseEvent_Callback g_mouse = {
-    .DispatchMouseEvent = DispatchMouseEventCB,
-    .DispatchHoverEvent = MouseHoverCB,
 };
 
 // ---- Go -> ArkTS ----
@@ -343,6 +310,43 @@ static napi_value ScrollId(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+// TouchId is a touch of the window id, which the host's pages send: their
+// events say what a finger or a mouse laid on the window, in the window's
+// own units. Phase 0 down, 1 move, 2 up, 3 cancel; id numbers the finger.
+static napi_value TouchId(napi_env env, napi_callback_info info) {
+    size_t argc = 6;
+    napi_value argv[6];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t win = 0, phase = 1, finger = 0;
+    double x = 0, y = 0, pressure = 0;
+    if (argc > 0) { napi_get_value_int32(env, argv[0], &win); }
+    if (argc > 1) { napi_get_value_int32(env, argv[1], &phase); }
+    if (argc > 2) { napi_get_value_int32(env, argv[2], &finger); }
+    if (argc > 3) { napi_get_value_double(env, argv[3], &x); }
+    if (argc > 4) { napi_get_value_double(env, argv[4], &y); }
+    if (argc > 5) { napi_get_value_double(env, argv[5], &pressure); }
+    mygo_touch_id((unsigned long long)win, phase, finger, x, y, pressure);
+    return nullptr;
+}
+
+// MouseId is a mouse event of the window id, which the host's pages send:
+// phase 0 press, 1 move (a hover included), 2 release, 3 cancel, and the
+// button 0 primary, 1 secondary, 2 middle.
+static napi_value MouseId(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value argv[5];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t win = 0, phase = 1, button = 0;
+    double x = 0, y = 0;
+    if (argc > 0) { napi_get_value_int32(env, argv[0], &win); }
+    if (argc > 1) { napi_get_value_int32(env, argv[1], &phase); }
+    if (argc > 2) { napi_get_value_double(env, argv[2], &x); }
+    if (argc > 3) { napi_get_value_double(env, argv[3], &y); }
+    if (argc > 4) { napi_get_value_int32(env, argv[4], &button); }
+    mygo_mouse_id((unsigned long long)win, phase, x, y, button);
+    return nullptr;
+}
+
 static napi_value WebReady(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
@@ -468,7 +472,6 @@ static napi_value Init(napi_env env, napi_value exports) {
         if (napi_unwrap(env, exportInstance, reinterpret_cast<void **>(&component)) == napi_ok && component) {
             LOGI("registering XComponent callbacks");
             OH_NativeXComponent_RegisterCallback(component, &g_callback);
-            OH_NativeXComponent_RegisterMouseEventCallback(component, &g_mouse);
             OH_NativeXComponent_RegisterKeyEventCallback(component, DispatchKeyEventCB);
             OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCB);
             OH_NativeXComponent_RegisterSurfaceShowCallback(component, OnSurfaceShowCB);
@@ -486,6 +489,8 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"windowClosed", nullptr, WindowClosed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"scroll", nullptr, Scroll, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"scrollId", nullptr, ScrollId, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"touchId", nullptr, TouchId, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"mouseId", nullptr, MouseId, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webReady", nullptr, WebReady, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webNav", nullptr, WebNav, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webHistory", nullptr, WebHistory, nullptr, nullptr, nullptr, napi_default, nullptr},
