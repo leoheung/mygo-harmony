@@ -46,8 +46,14 @@ struct SubWindow {
         // The surface takes the keyboard's focus, or no key ever reaches
         // the native dispatch: ArkUI gives keys only to the focused node.
         .focusable(true)
-        .focusOnTouch(true)
         .defaultFocus(true)
+        // As the main page: no focusOnTouch (it steals the overlay's
+        // focus back); take it only while no overlay holds the keyboard.
+        .onTouch((e: TouchEvent) => {
+          if (e.type === TouchType.Down && !(this.imeOn && this.imeWin === this.windowId)) {
+            focusControl.requestFocus(`mygo${this.windowId}`);
+          }
+        })
         .onAreaChange((oldArea: Area, newArea: Area) => {
           const w = Number(newArea.width);
           const h = Number(newArea.height);
