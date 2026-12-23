@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"github.com/egoist/mygo/internal/scene"
 	"math"
 	"runtime"
@@ -257,16 +258,32 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 				t.dragging = true
 				return false
 			}
+			// What the hit test at the finger's center missed, a finger's
+			// width finds: what it drags is often a line, as a split's
+			// handle is, some DIPs from where the finger came down.
+			if d := rt.draggableNear(t.x0, t.y0, axis); d != nil && d != rt.pressed {
+				if runtime.GOOS == "openharmony" {
+					fmt.Printf("mygo: a finger drags a draggable beside where it landed, along %d\n", axis)
+				}
+				rt.cancelPress()
+				t.waiting = false
+				rt.pressDraggable(d, t.x0, t.y0)
+				t.dragging = true
+				return false
+			}
 			if rt.dragsPress(axis) {
 				return t.waiting
 			}
 			t.panning = true
+			t.target, t.axes = rt.panTarget(t.x0, t.y0, axis)
+			if runtime.GOOS == "openharmony" {
+				fmt.Printf("mygo: a finger pans along %d of target %d\n", axis, t.target)
+			}
 			if t.waiting {
 				t.waiting = false // it never pressed
 			} else {
 				rt.cancelPress()
 			}
-			t.target, t.axes = rt.panTarget(t.x0, t.y0, axis)
 			// From where it went down, past the slop: the content does
 			// not jump.
 			t.lx, t.ly = x, y
@@ -529,6 +546,29 @@ func (rt *engine) draggableAlong(x, y float32, axis Orientation) *state {
 		}
 	}
 	return nil
+}
+
+// draggableNear returns the Draggable that moves along axis nearest to
+// where the finger went down, within touchReach of it. Fingers are wide
+// and what they drag is often a line, as a split's handle is: the hit
+// test at the finger's center misses it, and the finger then pans what
+// scrolls beside it instead of dragging the handle a finger's width away.
+func (rt *engine) draggableNear(x, y float32, axis Orientation) *state {
+	var best *state
+	bestD := float32(touchReach)
+	for _, s := range rt.states {
+		if s == nil || s.flags&flagDraggable == 0 || s.dragRec == nil || !s.dragRec.current(rt) || s.dragRec.axes&axis == 0 || s.flags&flagDisabled != 0 {
+			continue
+		}
+		// How far the finger is from the element's frame, as the space
+		// between them lies: nothing where the element is not.
+		dx := max(max(s.x-x, x-(s.x+s.w)), 0)
+		dy := max(max(s.y-y, y-(s.y+s.h)), 0)
+		if d := float32(math.Hypot(float64(dx), float64(dy))); d < bestD {
+			best, bestD = s, d
+		}
+	}
+	return best
 }
 
 // pressDraggable has the finger press d, from where it went down.
