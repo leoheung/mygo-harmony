@@ -12,6 +12,7 @@ package ohos
 import (
 	"errors"
 	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -153,16 +154,30 @@ func (b *backend) Run() error {
 		b.mu.Unlock()
 
 		for _, f := range queue {
-			f()
+			b.guard(f)
 		}
 		for _, w := range frames {
-			w.deliverFrame()
+			w := w
+			b.guard(func() { w.deliverFrame() })
 		}
 		select {
 		case <-b.wake:
 		case <-tick.C:
 		}
 	}
+}
+
+// guard runs f with a panic net: a panic in the c-archive would abort the
+// whole app, so catch it, log the stack to hilog, and keep the loop alive.
+// The fault is still a fault -- the log says where -- but the app survives
+// to tell it, and the next frame draws.
+func (b *backend) guard(f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("mygo: PANIC recovered: %v\n%s", r, debug.Stack())
+		}
+	}()
+	f()
 }
 
 // push schedules f to run on the main thread.
