@@ -102,19 +102,36 @@ async function createWebWindow(id: number, title: string): Promise<void> {
   });
 }
 
-async function createSubWindow(id: number): Promise<void> {
+// windowWithTitle makes a subwindow with a title bar when the device
+// supports it, so the windows MyGo sizes and names show as the desktop's
+// do; older devices answer with 801 and get a plain one.
+async function windowWithTitle(stage: window.WindowStage, id: number, title: string): Promise<window.Window> {
+  try {
+    return await stage.createSubWindowWithOptions(`mygo${id}`, { title: title, decorEnabled: true });
+  } catch (err) {
+    console.warn(`MYGO decorated subwindow failed, plain one: ${JSON.stringify(err)}`);
+    return await stage.createSubWindow(`mygo${id}`);
+  }
+}
+
+async function createSubWindow(id: number, title: string, w: number, h: number): Promise<void> {
   const stage = windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage');
   if (stage === undefined || subWindows.has(id)) {
     return;
   }
-  const sub = await stage.createSubWindow(`mygo${id}`);
+  const sub = await windowWithTitle(stage, id, title);
   subWindows.set(id, sub);
   // The page learns which window it draws: every subwindow has a page of
   // its own, and the XComponent of each takes its own name.
   windowIds.push(id);
   await sub.setUIContent('pages/SubWindow');
   const density = display.getDefaultDisplaySync().densityPixels;
-  await sub.resize(360 * density, 300 * density);
+  await sub.resize(w * density, h * density);
+  try {
+    sub.setResizeByDragEnabled(true);
+  } catch (err) {
+    console.warn(`MYGO resize by drag failed: ${JSON.stringify(err)}`);
+  }
   await sub.moveWindowTo((80 + id * 40) * density, (80 + id * 40) * density);
   await sub.showWindow();
   sub.on('windowEvent', (event: window.WindowEventType): void => {
@@ -203,7 +220,36 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
     return new Empty();
   }
   if (op === 'window.create') {
-    await createSubWindow(args.id as number);
+    const w = (args.w as number) || 360;
+    const h = (args.h as number) || 300;
+    await createSubWindow(args.id as number, (args.title ?? '') as string, w, h);
+    return new Empty();
+  }
+  if (op === 'window.update') {
+    // Later titles and sizes of a window MyGo made: its name on the title
+    // bar, and the size the app asks for. The first window is the app's
+    // own, which the system titled with the module's label so far.
+    const id = args.id as number;
+    const density = display.getDefaultDisplaySync().densityPixels;
+    const win = id === 0
+      ? (windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage'))?.getMainWindowSync()
+      : subWindows.get(id);
+    if (win !== undefined) {
+      if (typeof args.title === 'string') {
+        try {
+          await win.setWindowTitle(args.title as string);
+        } catch (err) {
+          console.warn(`MYGO set title failed: ${JSON.stringify(err)}`);
+        }
+      }
+      if (typeof args.w === 'number' && typeof args.h === 'number') {
+        try {
+          await win.resize((args.w as number) * density, (args.h as number) * density);
+        } catch (err) {
+          console.warn(`MYGO resize window failed: ${JSON.stringify(err)}`);
+        }
+      }
+    }
     return new Empty();
   }
   if (op === 'notification.show') {

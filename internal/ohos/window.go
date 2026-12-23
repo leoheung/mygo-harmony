@@ -3,6 +3,7 @@
 package ohos
 
 import (
+	"log"
 	"sync"
 	"github.com/egoist/mygo/internal/platform"
 )
@@ -34,13 +35,27 @@ type window struct {
 func (w *window) Handle() uintptr           { return w.s.native }
 func (w *window) Surface() platform.Surface { return w.s }
 
-func (w *window) SetTitle(title string) { w.title = title }
-func (w *window) Title() string         { return w.title }
+func (w *window) SetTitle(title string) {
+	w.title = title
+	go func(id int, t string) {
+		if _, err := callHost("window.update", map[string]any{"id": id, "title": t}); err != nil {
+			log.Printf("ohos: window.update title failed: %v", err)
+		}
+	}(w.id, title)
+}
+func (w *window) Title() string { return w.title }
 
-func (w *window) SetBounds(r platform.Rect) { w.bounds = r }
-func (w *window) Bounds() platform.Rect     { return w.bounds }
+func (w *window) SetBounds(r platform.Rect) {
+	w.bounds = r
+	go func(id int, rw, rh int) {
+		if _, err := callHost("window.update", map[string]any{"id": id, "w": rw, "h": rh}); err != nil {
+			log.Printf("ohos: window.update size failed: %v", err)
+		}
+	}(w.id, r.Width, r.Height)
+}
+func (w *window) Bounds() platform.Rect { return w.bounds }
 
-func (w *window) SetContentBounds(r platform.Rect) { w.bounds = r }
+func (w *window) SetContentBounds(r platform.Rect) { w.SetBounds(r) }
 func (w *window) ContentBounds() platform.Rect     { return w.bounds }
 
 func (w *window) Show() {

@@ -187,7 +187,11 @@ func (b *backend) NewWindow(opts *platform.WindowOptions, h platform.WindowHandl
 		native, width, height, scale, ok = takeNativeSurface(5 * time.Second)
 	default:
 		log.Printf("ohos: asking host for window %d", id)
-		if _, err := callHost("window.create", map[string]int{"id": id}); err != nil {
+		// The name and the size ride along, so the host makes the window
+		// as the desktop ones are: titled, and as big as the app asked.
+		if _, err := callHost("window.create", map[string]any{
+			"id": id, "title": opts.Title, "w": opts.Width, "h": opts.Height,
+		}); err != nil {
 			log.Printf("ohos: window.create failed: %v", err)
 		}
 		native, width, height, scale, ok = takeSurfaceByID(uintptr(id), 10*time.Second)
