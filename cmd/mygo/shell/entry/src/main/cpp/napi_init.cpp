@@ -23,10 +23,14 @@ void mygo_surface_resized_id(unsigned long long id, double width, double height,
 void mygo_surface_destroyed();
 void mygo_surface_shown(int shown);
 void mygo_touch(int phase, int id, double x, double y, double pressure);
+void mygo_touch_id(unsigned long long win, int phase, int id, double x, double y, double pressure);
 void mygo_mouse(int phase, double x, double y, int button);
+void mygo_mouse_id(unsigned long long win, int phase, double x, double y, int button);
 void mygo_key(int down, int code, char *text);
+void mygo_key_id(unsigned long long win, int down, int code, char *text);
 void mygo_scroll(double dx, double dy);
 void mygo_scroll_at(double dx, double dy, double x, double y);
+void mygo_scroll_id(unsigned long long win, double dx, double dy, double x, double y);
 void mygo_resize_id(int id, double width, double height, double scale);
 void mygo_frame();
 void mygo_quit();
@@ -115,8 +119,8 @@ static void DispatchTouchEventCB(OH_NativeXComponent *component, void *window) {
         case OH_NATIVEXCOMPONENT_CANCEL: phase = 3; break;
         default: phase = 1; break;
     }
-    mygo_touch(phase, (int)event.touchPoints[0].id,
-               event.touchPoints[0].x / g_density, event.touchPoints[0].y / g_density, 0.0);
+    mygo_touch_id(ComponentID(component), phase, (int)event.touchPoints[0].id,
+                  event.touchPoints[0].x / g_density, event.touchPoints[0].y / g_density, 0.0);
 }
 
 static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
@@ -137,7 +141,7 @@ static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
     } else if (ev.button == OH_NATIVEXCOMPONENT_MIDDLE_BUTTON) {
         button = 2;
     }
-    mygo_mouse(phase, ev.x / g_density, ev.y / g_density, button);
+    mygo_mouse_id(ComponentID(component), phase, ev.x / g_density, ev.y / g_density, button);
 }
 
 static void MouseHoverCB(OH_NativeXComponent *component, bool isHover) {}
@@ -151,7 +155,7 @@ static void DispatchKeyEventCB(OH_NativeXComponent *component, void *window) {
     OH_NativeXComponent_GetKeyEventAction(ev, &action);
     OH_NativeXComponent_KeyCode code = static_cast<OH_NativeXComponent_KeyCode>(0);
     OH_NativeXComponent_GetKeyEventCode(ev, &code);
-    mygo_key(action == OH_NATIVEXCOMPONENT_KEY_ACTION_UP ? 0 : 1, (int)code, nullptr);
+    mygo_key_id(ComponentID(component), action == OH_NATIVEXCOMPONENT_KEY_ACTION_UP ? 0 : 1, (int)code, nullptr);
 }
 
 static OH_NativeXComponent_Callback g_callback = {
@@ -322,6 +326,22 @@ static napi_value Scroll(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+// ScrollId is the wheel of a window beyond the first.
+static napi_value ScrollId(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value argv[5];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t id = 0;
+    double dx = 0, dy = 0, x = 0, y = 0;
+    if (argc > 0) { napi_get_value_int32(env, argv[0], &id); }
+    if (argc > 1) { napi_get_value_double(env, argv[1], &dx); }
+    if (argc > 2) { napi_get_value_double(env, argv[2], &dy); }
+    if (argc > 3) { napi_get_value_double(env, argv[3], &x); }
+    if (argc > 4) { napi_get_value_double(env, argv[4], &y); }
+    mygo_scroll_id((unsigned long long)id, dx, dy, x, y);
+    return nullptr;
+}
+
 static napi_value WebReady(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
@@ -464,6 +484,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"hostReply", nullptr, HostReply, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"windowClosed", nullptr, WindowClosed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"scroll", nullptr, Scroll, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"scrollId", nullptr, ScrollId, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webReady", nullptr, WebReady, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webNav", nullptr, WebNav, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webHistory", nullptr, WebHistory, nullptr, nullptr, nullptr, napi_default, nullptr},

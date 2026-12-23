@@ -9,6 +9,7 @@ export const hostReply: (json: string) => void;
 
 export const windowClosed: (id: number) => void;
 export const scroll: (dx: number, dy: number, x: number, y: number) => void;
+export const scrollId: (id: number, dx: number, dy: number, x: number, y: number) => void;
 export const resizeId: (id: number, w: number, h: number, density: number) => void;
 export const webReady: (id: number) => void;
 export const webNav: (id: number, kind: number, text: string, code: number) => void;

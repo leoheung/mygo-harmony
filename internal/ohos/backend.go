@@ -25,13 +25,14 @@ import (
 type backend struct {
 	*unsupported.Backend
 
-	mu      sync.Mutex
-	cond    *sync.Cond
-	wake    chan struct{}
-	queue   []func()
-	windows []*window
-	quit    bool
-	tid     int
+	mu       sync.Mutex
+	cond     *sync.Cond
+	wake     chan struct{}
+	queue    []func()
+	windows  []*window
+	inputWin *window // the window the user touched last, as the input events of the host carry no window of their own
+	quit     bool
+	tid      int
 
 	h    platform.AppHandler
 	opts platform.AppOptions

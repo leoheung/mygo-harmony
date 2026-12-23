@@ -413,17 +413,74 @@ func (b *backend) resizeSurface(native uintptr, widthPx, heightPx, scale float64
 	b.Wake()
 }
 
-// deliver hands an event to the first window.
+// deliver hands an input event to the window the user touched last, or,
+// before any touch, to the first one: the host's input callbacks tell
+// which XComponent they came from, and takeInput notes it here.
 func (b *backend) deliver(ev platform.SurfaceEvent) {
 	b.mu.Lock()
 	var w *window
-	if len(b.windows) > 0 {
+	if b.inputWin != nil {
+		w = b.inputWin
+	} else if len(b.windows) > 0 {
 		w = b.windows[0]
 	}
 	b.mu.Unlock()
 	if w != nil {
 		w.deliver(ev)
 	}
+}
+
+// takeInput notes that the input of the window id heads for this backend.
+func (b *backend) takeInput(id int) {
+	b.mu.Lock()
+	for _, cand := range b.windows {
+		if cand.id == id {
+			b.inputWin = cand
+			break
+		}
+	}
+	b.mu.Unlock()
+}
+
+// mygo_touch_id delivers a touch of the window id: the rest is as
+// mygo_touch, which answers the first window alone.
+//
+//export mygo_touch_id
+func mygo_touch_id(win C.ulonglong, phase C.int, id C.int, x, y, pressure C.double) {
+	if b := current(); b != nil {
+		b.takeInput(int(win))
+	}
+	mygo_touch(phase, id, x, y, pressure)
+}
+
+// mygo_mouse_id delivers a mouse event of the window id.
+//
+//export mygo_mouse_id
+func mygo_mouse_id(win C.ulonglong, phase C.int, x, y C.double, button C.int) {
+	if b := current(); b != nil {
+		b.takeInput(int(win))
+	}
+	mygo_mouse(phase, x, y, button)
+}
+
+// mygo_key_id delivers a key event of the window id.
+//
+//export mygo_key_id
+func mygo_key_id(win C.ulonglong, down C.int, code C.int, text *C.char) {
+	if b := current(); b != nil {
+		b.takeInput(int(win))
+	}
+	mygo_key(down, code, text)
+}
+
+// mygo_scroll_id delivers a wheel event of the window id.
+//
+//export mygo_scroll_id
+func mygo_scroll_id(win C.ulonglong, dx, dy, x, y C.double) {
+	if b := current(); b != nil {
+		b.takeInput(int(win))
+	}
+	mygo_scroll_at(dx, dy, x, y)
 }
 
 // mygo_frame is called by the host's XComponent frame callback on every

@@ -204,6 +204,23 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
   }
   if (op === 'window.close') {
     const id = args.id as number;
+    if (id === 0) {
+      // The first window is the app's own: closing it on the desktop leaves
+      // the app to its other windows, so here it only leaves the screen
+      // while they live, as the ability ends with it.
+      if (subWindows.size > 0) {
+        const stage = windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage');
+        const main = stage?.getMainWindowSync();
+        if (main !== undefined) {
+          try {
+            await main.minimize();
+          } catch (err) {
+            console.warn(`MYGO minimize main failed: ${JSON.stringify(err)}`);
+          }
+        }
+      }
+      return new Empty();
+    }
     const sub = subWindows.get(id);
     if (sub !== undefined) {
       subWindows.delete(id);
@@ -372,7 +389,7 @@ struct Index {
         })
         .onAxisEvent((event: AxisEvent) => {
           if (event.action === AxisAction.UPDATE) {
-            native.scroll(event.getHorizontalAxisValue(), event.getVerticalAxisValue(), event.x, event.y);
+            native.scrollId(0, event.getHorizontalAxisValue(), event.getVerticalAxisValue(), event.x, event.y);
           }
         })
       if (this.imeOn) {
