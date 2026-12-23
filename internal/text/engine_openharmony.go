@@ -254,7 +254,7 @@ func (e *ohEngine) shape(text []rune, style Style, spans []Span, width float32, 
 					pieces = append(pieces, piece{a: a, z: z, f: f, gids: gids[a:z], ws: widths[a:z]})
 				}
 			} else {
-				for z < n && !(gids[z] == 0 && z < len(runes) && runes[z] != ' ') {
+				for z < n && (gids[z] != 0 || z >= len(runes) || runes[z] == ' ') {
 					z++
 				}
 				pieces = append(pieces, piece{a: a, z: z, f: f, gids: gids[a:z], ws: widths[a:z]})
