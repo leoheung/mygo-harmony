@@ -27,7 +27,11 @@ type ohEngine struct {
 	scaled map[[2]uint64]uintptr
 	appFonts []FontFamily
 	appTypefaces map[string]uintptr
-	fallbacks map[string]*Font
+	// fallbacks remembers, per rune, the family that holds it ("" when no
+	// family does). fbFamilies is the family list to try, best guess first.
+	fallbacks   map[rune]string
+	fbFamilies  []string
+	fbListed    bool
 }
 
 func newEngine() engine {
@@ -38,7 +42,7 @@ func newEngine() engine {
 		fonts:  map[string]*Font{},
 		scaled: map[[2]uint64]uintptr{},
 		appTypefaces: map[string]uintptr{},
-		fallbacks: map[string]*Font{},
+		fallbacks: map[rune]string{},
 	}
 	e.mgr = ohFontMgrCreate()
 	return e
@@ -80,59 +84,104 @@ func (e *ohEngine) font(style Style) *Font {
 	return f
 }
 
-// fallbackFont matches a typeface that holds r, for a style whose own
-// family lacks it (HarmonyOS Sans has no CJK; the manager knows Noto).
-// The metrics come from the fallback itself, so the line height and the
-// underline sit where that font puts them.
+// fbPreferred names the families that carry the scripts HarmonyOS Sans
+// lacks, best guess first. They are tried by name through the same matcher
+// the regular fonts use; a name the device does not have simply misses.
+var fbPreferred = []string{
+	"HarmonyOS Sans SC",
+	"HarmonyOS Sans TC",
+	"HarmonyOS Sans",
+	"Noto Sans CJK SC",
+	"Noto Sans SC",
+	"Noto Sans CJK JP",
+	"Noto Sans CJK",
+	"Noto Serif CJK SC",
+	"Source Han Sans SC",
+	"Source Han Sans CN",
+	"Noto Sans",
+	"Noto Color Emoji",
+	"Noto Sans Symbols 2",
+	"Noto Sans Symbols",
+	"DejaVu Sans",
+}
+
+// fbCandidates lists the families worth trying for a rune the matched font
+// lacks. The preferred names come first; the rest of the manager's families
+// follow, so a device with an unexpected font name still finds its glyphs.
+// The list is built once and kept: enumerating is cheap, but shaping asks
+// for a fallback on every run of missing glyphs.
+func (e *ohEngine) fbCandidates() []string {
+	if e.fbListed {
+		return e.fbFamilies
+	}
+	e.fbListed = true
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		e.fbFamilies = append(e.fbFamilies, name)
+	}
+	for _, name := range fbPreferred {
+		add(name)
+	}
+	n := int(ohFontMgrGetFamilyCount(e.mgr))
+	for i := 0; i < n; i++ {
+		add(goString(ohFontMgrGetFamilyName(e.mgr, int32(i))))
+	}
+	log.Printf("mygo: fallback families=%d %v", len(e.fbFamilies), e.fbFamilies)
+	return e.fbFamilies
+}
+
+// hasRune reports whether font (an OH_Drawing_Font) holds r, by shaping the
+// rune alone: a glyph id of 0 is .notdef, the box the user reads as "?".
+func hasRune(font uintptr, r rune) bool {
+	buf, _ := utf8Text([]rune{r})
+	if len(buf) == 0 {
+		return false
+	}
+	var gid uint16
+	n := ohFontTextToGlyphs(font, unsafe.Pointer(&buf[0]), uint32(len(buf)),
+		ohTextEncodingUTF8, &gid, 1)
+	return n == 1 && gid != 0
+}
+
+// fallbackFont returns a font of the same style whose family holds r, for a
+// style whose own family lacks it (HarmonyOS Sans has no CJK). The families
+// are matched by name with OH_Drawing_FontMgrMatchFamilyStyle -- the matcher
+// this engine already uses everywhere else.
+//
+// OH_Drawing_FontMgrMatchFamilyStyleCharacter would answer this in one call,
+// but it segfaults on the device (SIGSEGV / SEGV_MAPERR) before it returns,
+// even with a NULL family and an empty bcp47 list. Naming the family costs a
+// few probes on the first missing rune and nothing after: the answer is
+// remembered per rune, including "no family has it".
 func (e *ohEngine) fallbackFont(style Style, r rune) *Font {
-	size := style.Size
-	if size <= 0 {
-		size = 14
+	if family, ok := e.fallbacks[r]; ok {
+		if family == "" {
+			return nil
+		}
+		st := style
+		st.Family = family
+		return e.font(st)
 	}
-	weight := style.Weight
-	if weight == 0 {
-		weight = 400
+	e.fallbacks[r] = "" // remembered even when nothing matches: no re-probing
+	for _, family := range e.fbCandidates() {
+		st := style
+		st.Family = family
+		f := e.font(st)
+		if f == nil || f.native == 0 {
+			continue
+		}
+		if hasRune(e.fontFor(f, f.Size), r) {
+			log.Printf("mygo: fallback %U -> %q", r, family)
+			e.fallbacks[r] = family
+			return f
+		}
 	}
-	family := ohFamily(style.Family)
-	key := family + "|" + strconv.FormatFloat(float64(size), 'f', 3, 32) + "|" +
-		strconv.Itoa(weight) + "|" + strconv.FormatBool(style.Italic) + "|" + string(r)
-	if f, ok := e.fallbacks[key]; ok {
-		return f
-	}
-	slant := int32(ohFontStyleNormal)
-	if style.Italic {
-		slant = ohFontStyleItalic
-	}
-	st := ohFontStyle{Weight: int32(weight), Width: ohFontWidthNormal, Slant: slant}
-	var name *byte
-	var keep []byte
-	if family != "" {
-		keep = append([]byte(family), 0)
-		name = &keep[0]
-	}
-	tf := ohFontMgrMatchFamilyStyleCharacter(e.mgr, name, st, 0, 0, int32(r))
-	if tf == 0 {
-		e.fallbacks[key] = nil
-		return nil
-	}
-	f := &Font{Size: size, native: tf}
-	m := ohMetrics{}
-	ohFontGetMetrics(e.fontFor(f, size), &m)
-	f.Ascent = -m.Ascent
-	f.Descent = m.Descent
-	f.LineGap = m.Leading
-	if f.Ascent <= 0 {
-		f.Ascent = size * 0.8
-	}
-	if f.Descent <= 0 {
-		f.Descent = size * 0.2
-	}
-	f.underlineTop = size * 0.10
-	f.underlineThick = maxf(1, size/14)
-	f.strikeTop = size * 0.30
-	f.strikeThick = maxf(1, size/14)
-	e.fallbacks[key] = f
-	return f
+	log.Printf("mygo: fallback %U -> none", r)
+	return nil
 }
 
 // fontFor returns an OH_Drawing_Font of f's typeface at size pixels.

@@ -54,7 +54,6 @@ var (
 
 	ohFontMgrCreate           func() uintptr
 	ohFontMgrMatchFamilyStyle func(uintptr, *byte, ohFontStyle) uintptr
-	ohFontMgrMatchFamilyStyleCharacter func(uintptr, *byte, ohFontStyle, uintptr, int32, int32) uintptr
 	ohTypefaceDestroy         func(uintptr)
 	ohTypefaceFromFile        func(*byte, int32) uintptr
 	ohFontMgrGetFamilyCount   func(uintptr) int32
@@ -110,7 +109,10 @@ func loadDrawing() error {
 		reg(&ohFontGetPathForGlyph, "OH_Drawing_FontGetPathForGlyph")
 		reg(&ohFontMgrCreate, "OH_Drawing_FontMgrCreate")
 		reg(&ohFontMgrMatchFamilyStyle, "OH_Drawing_FontMgrMatchFamilyStyle")
-		reg(&ohFontMgrMatchFamilyStyleCharacter, "OH_Drawing_FontMgrMatchFamilyStyleCharacter")
+		// OH_Drawing_FontMgrMatchFamilyStyleCharacter is deliberately not
+		// bound: on the device it segfaults (SIGSEGV, SEGV_MAPERR) on the
+		// very first call, even with a NULL family and an empty bcp47 list.
+		// The fallback picks its family by name instead -- see fallbackFont.
 		reg(&ohTypefaceDestroy, "OH_Drawing_TypefaceDestroy")
 		reg(&ohTypefaceFromFile, "OH_Drawing_TypefaceCreateFromFile")
 		reg(&ohFontMgrGetFamilyCount, "OH_Drawing_FontMgrGetFamilyCount")
