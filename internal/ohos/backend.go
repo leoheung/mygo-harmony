@@ -36,9 +36,15 @@ type backend struct {
 
 	// What the input arbitrator keeps (arbitrateTouch): the windows a
 	// mouse button presses, and the touch of a window that may be the
-	// mouse the system mirrors, waiting to learn whose it is.
+	// mouse the system mirrors, waiting to learn whose it is. The move
+	// of a pressed touch waits too, for the mouse's own move pairs with
+	// its mirror's and the touch of a finger goes alone: the synthetic
+	// mouse of a finger presses but never moves. While the finger's own
+	// touch is out, the window's mouse stays back (suppress).
 	mouseHeld map[int]int
 	pendDown  map[int]*touchDown
+	heldMove  map[int]*touchHold
+	suppress  map[int]time.Time
 
 	h    platform.AppHandler
 	opts platform.AppOptions

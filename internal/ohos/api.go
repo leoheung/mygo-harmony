@@ -9,6 +9,7 @@ package ohos
 import "C"
 
 import (
+	"fmt"
 	"math"
 	"runtime"
 	"sync"
@@ -481,20 +482,54 @@ type touchDown struct {
 // may claim it: the mirror comes within the millisecond.
 const touchDownWait = 30 * time.Millisecond
 
+// touchHold is the move of a touch that a mouse press claims, which waits
+// to learn whose it is: the mouse's own move pairs with its mirror's move
+// within the moment, but the synthetic mouse of a finger presses and lifts
+// and never moves, so the move no mouse pairs with is the finger's own,
+// that the mouse pressed over. Its wait decides; the mouse's moves are
+// never held, so the pair costs the mouse's drag nothing.
+type touchHold struct {
+	id             C.int
+	x, y, pressure C.double
+	timer          *time.Timer
+}
+
+// holdWait is how long a pressed touch's move waits for the mouse's move
+// that may pair with it: the mirror's move comes within the millisecond.
+const holdWait = 25 * time.Millisecond
+
+// suppressTail is how long, after a rescued touch lifts, the window's
+// mouse events stay swallowed: the synthetic mouse lifts just after the
+// finger does, and the mouse the user brings within the blink may wait.
+const suppressTail = 150 * time.Millisecond
+
+// suppressHold is how long a rescue keeps the window's mouse swallowed at
+// most: a drag outlasts the moment, and the synthetic mouse of the next
+// touch then claims as before, which the next rescue takes back.
+const suppressHold = 2 * time.Second
+
 // arbitrateTouch takes the touches of the window win. One that comes while
 // a mouse button presses there is the mirror, and goes. A landing waits
-// for the mouse's claim; what moves or lifts claims it a finger's.
+// for the mouse's claim; what moves or lifts claims it a finger's. A
+// pressed touch's move waits too, for the finger's own touch carries a
+// synthetic mouse that pressed over it: no mouse move pairing it within
+// the moment, the touch goes and the mouse it carried goes back.
 func (b *backend) arbitrateTouch(win int, phase C.int, id C.int, x, y, pressure C.double) {
 	b.mu.Lock()
 	if b.mouseHeld == nil {
 		b.mouseHeld = map[int]int{}
 		b.pendDown = map[int]*touchDown{}
+		b.heldMove = map[int]*touchHold{}
+		b.suppress = map[int]time.Time{}
 	}
 	held := b.mouseHeld[win] > 0
 	b.mu.Unlock()
 	switch int(phase) {
 	case 0:
 		if held {
+			// Taken for the mirror's, but kept, that a rescue may
+			// yet send it when the mouse proves the finger's shadow.
+			b.noteDroppedDown(win, id, x, y, pressure)
 			return
 		}
 		p := &touchDown{id: id, x: x, y: y, pressure: pressure}
@@ -513,13 +548,39 @@ func (b *backend) arbitrateTouch(win int, phase C.int, id C.int, x, y, pressure 
 				mygo_touch(0, id, x, y, pressure)
 			})
 		})
-	case 1, 2, 3:
+	case 1:
 		if held {
+			b.holdTouch(win, id, x, y, pressure)
+			return
+		}
+		b.flushTouchDown(win)
+		mygo_touch(phase, id, x, y, pressure)
+	case 2, 3:
+		if held {
+			b.finishHeldTouch(win, phase, id, x, y, pressure)
+			// The lift goes out whatever the pair said: the mirror's
+			// lift lands where its down went, and the finger's own
+			// ends the drag the rescue opened.
+			mygo_touch(phase, id, x, y, pressure)
+			b.shortenSuppress(win)
 			return
 		}
 		b.flushTouchDown(win)
 		mygo_touch(phase, id, x, y, pressure)
 	}
+}
+
+// noteDroppedDown keeps the touch down the mouse's press took, that the
+// rescue of its move may yet send it if the mouse was the finger's own
+// shadow.
+func (b *backend) noteDroppedDown(win int, id C.int, x, y, pressure C.double) {
+	b.mu.Lock()
+	p := b.pendDown[win]
+	if p != nil && p.state == 0 && p.timer != nil {
+		p.timer.Stop()
+	}
+	b.pendDown[win] = &touchDown{id: id, x: x, y: y, pressure: pressure, state: 2}
+	b.mu.Unlock()
 }
 
 // flushTouchDown delivers the landing that waits, which the finger's next
@@ -540,16 +601,153 @@ func (b *backend) flushTouchDown(win int) {
 }
 
 // dropTouchDown takes the landing back, which the mouse's press claims
-// the mouse's own.
+// the mouse's own. The landing stays kept: the rescue of the touch's move
+// may yet send it, when the press proves the finger's own shadow.
 func (b *backend) dropTouchDown(win int) {
 	b.mu.Lock()
 	p := b.pendDown[win]
-	delete(b.pendDown, win)
 	if p != nil && p.state == 0 {
 		p.state = 2
 		p.timer.Stop()
 	}
 	b.mu.Unlock()
+}
+
+// holdTouch keeps the move of a touch that a mouse press claims, to wait
+// for the mouse's own move that pairs with its mirror's: what pairs is
+// the mouse's and goes, what comes alone is the finger's own, which the
+// rescue sends.
+func (b *backend) holdTouch(win int, id C.int, x, y, pressure C.double) {
+	b.mu.Lock()
+	h := b.heldMove[win]
+	if h == nil {
+		h = &touchHold{id: id, x: x, y: y, pressure: pressure}
+		b.heldMove[win] = h
+		b.mu.Unlock()
+		h.timer = time.AfterFunc(holdWait, func() {
+			b.push(func() { b.rescueTouch(win) })
+		})
+		return
+	}
+	// The finger goes on moving while it waits: the latest is its place.
+	h.id, h.x, h.y, h.pressure = id, x, y, pressure
+	b.mu.Unlock()
+}
+
+// rescueTouch delivers the touch that no mouse move claimed: the mouse
+// that pressed over it was the synthetic mouse of the finger itself,
+// which presses and lifts but never moves. The press's count goes back,
+// the down it took goes out, and the window's mouse waits while the
+// finger's own touch lasts, that its shadow may not press again.
+func (b *backend) rescueTouch(win int) {
+	b.mu.Lock()
+	h := b.heldMove[win]
+	delete(b.heldMove, win)
+	b.mu.Unlock()
+	if h == nil {
+		return
+	}
+	h.timer.Stop()
+	fmt.Printf("mygo: touch rescued of win %d: the mouse was the finger's own shadow\n", win)
+	b.noteMouse(win, -1) // the synthetic press gives the count back
+	b.mu.Lock()
+	p := b.pendDown[win]
+	send := p != nil && p.state == 2
+	if send {
+		p.state = 1
+	}
+	b.mu.Unlock()
+	if send {
+		// The down the synthetic mouse took: out, that the drag starts.
+		mygo_touch(0, p.id, p.x, p.y, p.pressure)
+	}
+	mygo_touch(1, h.id, h.x, h.y, h.pressure)
+	b.mu.Lock()
+	if b.suppress == nil {
+		b.suppress = map[int]time.Time{}
+	}
+	b.suppress[win] = time.Now().Add(suppressHold)
+	b.mu.Unlock()
+}
+
+// finishHeldTouch delivers the move of a pressed touch that lifts before
+// any mouse claimed it: the same rescue as a waiting move's, with the
+// lift itself going out apart.
+func (b *backend) finishHeldTouch(win int, phase C.int, id C.int, x, y, pressure C.double) {
+	b.mu.Lock()
+	h := b.heldMove[win]
+	delete(b.heldMove, win)
+	b.mu.Unlock()
+	if h == nil {
+		return // the mirror's own lift; nothing waited
+	}
+	h.timer.Stop()
+	fmt.Printf("mygo: touch rescued of win %d at its lift: the mouse was the finger's own shadow\n", win)
+	b.noteMouse(win, -1)
+	b.mu.Lock()
+	p := b.pendDown[win]
+	send := p != nil && p.state == 2
+	if send {
+		p.state = 1
+	}
+	b.mu.Unlock()
+	if send {
+		mygo_touch(0, p.id, p.x, p.y, p.pressure)
+	}
+	mygo_touch(1, h.id, h.x, h.y, h.pressure)
+	b.mu.Lock()
+	if b.suppress == nil {
+		b.suppress = map[int]time.Time{}
+	}
+	b.suppress[win] = time.Now().Add(suppressTail)
+	b.mu.Unlock()
+}
+
+// cancelTouchHold takes back the waiting move of a pressed touch, which
+// the mouse's own move pairs with: the touch is the mouse's mirror, and
+// the mouse's drag goes alone.
+func (b *backend) cancelTouchHold(win int) {
+	b.mu.Lock()
+	h := b.heldMove[win]
+	delete(b.heldMove, win)
+	b.mu.Unlock()
+	if h != nil {
+		h.timer.Stop()
+	}
+}
+
+// shortenSuppress cuts the window's swallowed mouse short when its touch
+// lifts: the synthetic mouse lifts just after the finger, and the mouse
+// the user brings next may work at once.
+func (b *backend) shortenSuppress(win int) {
+	b.mu.Lock()
+	if d, ok := b.suppress[win]; ok {
+		if t := time.Now().Add(suppressTail); t.Before(d) {
+			b.suppress[win] = t
+		}
+	}
+	b.mu.Unlock()
+}
+
+// swallowMouse tells whether the mouse of the window win is the shadow of
+// the touch the arbitrator rescued: the synthetic mouse of the finger
+// lifts just after it and the next touch presses over it, and none of it
+// is the user's mouse.
+func (b *backend) swallowMouse(win int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.suppress == nil {
+		return false
+	}
+	d, ok := b.suppress[win]
+	if !ok {
+		return false
+	}
+	if time.Now().After(d) {
+		delete(b.suppress, win)
+		return false
+	}
+	return true
 }
 
 // noteMouse counts the mouse's presses of the window win, which the
@@ -566,17 +764,25 @@ func (b *backend) noteMouse(win, d int) {
 	b.mu.Unlock()
 }
 
-// mygo_mouse_id delivers a mouse event of the window id.
+// mygo_mouse_id delivers a mouse event of the window id. A mouse move
+// pairs with its mirror's move, which takes the touch's waiting move
+// back; while a rescued touch is out, the window's mouse stays back, for
+// the synthetic mouse of the finger lifts and presses as the finger does.
 //
 //export mygo_mouse_id
 func mygo_mouse_id(win C.ulonglong, phase C.int, x, y C.double, button C.int) {
 	if b := current(); b != nil {
 		w := int(win)
+		if b.swallowMouse(w) {
+			return
+		}
 		b.takeInput(w)
 		switch int(phase) {
 		case 0:
 			b.noteMouse(w, 1)
 			b.dropTouchDown(w)
+		case 1:
+			b.cancelTouchHold(w)
 		case 2, 3:
 			b.noteMouse(w, -1)
 		}
