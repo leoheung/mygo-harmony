@@ -1,5 +1,11 @@
 package ui
 
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/internal/platform"
+)
+
 // Split lays out first and second side by side, with a divider between
 // them that the user drags to resize them, or moves with the arrows once
 // it has the keyboard focus: *size is the width of first, which the
@@ -342,6 +348,10 @@ func split(c *context, size *float32, first, second func(), vertical, inPercent 
 				o, _ := keepLocal(handle.st, splitOvershoot{}, func() float32 { return 0 })
 				want := shown + d + *o
 				*o = want - fitSplit(want, total, gap, minPane)
+				if runtime.IsOpenharmony {
+					platform.Diagf("mygo: split drag id=%d d=%.1f shown=%.1f over=%.1f want=%.1f total=%.1f size=%.1f\n",
+						handle.st.id, d, shown, *o, want, total, *size)
+				}
 				set(want)
 			})
 			div.Draw(func(p *Painter, r Rect) {

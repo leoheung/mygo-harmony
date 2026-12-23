@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"github.com/egoist/mygo/internal/scene"
 	"math"
 	"runtime"
@@ -184,6 +183,10 @@ type fling struct {
 // it took the event, which the mouse's handling then skips.
 func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 	t := &rt.touch
+	if runtime.IsOpenharmony {
+		platform.Diagf("mygo: touch kind=%d at %.1f,%.1f down=%v dragging=%v panning=%v waiting=%v canceled=%v\n",
+			ev.Kind, x, y, t.down, t.dragging, t.panning, t.waiting, ev.Canceled)
+	}
 	switch ev.Kind {
 	case platform.PointerDown:
 		*t = touchPan{down: true, x0: x, y0: y, lx: x, ly: y, at: rt.now(), aimX: t.aimX, aimY: t.aimY}
@@ -263,7 +266,7 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 			// handle is, some DIPs from where the finger came down.
 			if d := rt.draggableNear(t.x0, t.y0, axis); d != nil && d != rt.pressed {
 				if runtime.IsOpenharmony {
-					fmt.Printf("mygo: a finger drags a draggable beside where it landed, along %d\n", axis)
+					platform.Diagf("mygo: a finger drags a draggable beside where it landed, along %d\n", axis)
 				}
 				rt.cancelPress()
 				t.waiting = false
@@ -277,7 +280,7 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 			t.panning = true
 			t.target, t.axes = rt.panTarget(t.x0, t.y0, axis)
 			if runtime.IsOpenharmony {
-				fmt.Printf("mygo: a finger pans along %d of target %d\n", axis, t.target)
+				platform.Diagf("mygo: a finger pans along %d of target %d\n", axis, t.target)
 			}
 			if t.waiting {
 				t.waiting = false // it never pressed

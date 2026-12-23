@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"math/bits"
 	"runtime"
 	"slices"
@@ -470,7 +469,7 @@ func (rt *engine) pointerMove(x, y float32) {
 		rt.pressed.dragY += dy
 		rt.pressed.drag.move(rt.now(), dx, dy, x-rt.pointerX, y-rt.pointerY)
 		if runtime.IsOpenharmony {
-			fmt.Printf("mygo: drag move id=%d dx=%.1f dragX=%.1f at %.1f,%.1f touch=%v\n", rt.pressed.id, dx, rt.pressed.dragX, x, y, rt.lastPointerTouch)
+			platform.Diagf("mygo: drag move id=%d dx=%.1f dragX=%.1f at %.1f,%.1f touch=%v\n", rt.pressed.id, dx, rt.pressed.dragX, x, y, rt.lastPointerTouch)
 		}
 		if rt.pressed.flags&(flagTrackPointer|flagDraggable|flagEditable|flagSelectable) != 0 {
 			rt.requestFrame()
@@ -778,7 +777,7 @@ func (rt *engine) pointerUp(button, clicks int, canceled bool) {
 		if p := rt.pressed; p != nil {
 			id, dragX = p.id, p.dragX
 		}
-		fmt.Printf("mygo: pointer up pressed=%d dragX=%.1f canceled=%v\n", id, dragX, canceled)
+		platform.Diagf("mygo: pointer up pressed=%d dragX=%.1f canceled=%v\n", id, dragX, canceled)
 	}
 	if rt.downing > 0 {
 		rt.ups = append(rt.ups, pendingUp{button: button, clicks: clicks})

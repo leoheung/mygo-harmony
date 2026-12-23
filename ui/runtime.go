@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"os"
 	"runtime"
 	"slices"
@@ -1379,7 +1378,7 @@ func (rt *engine) prune() {
 		}
 		if gone {
 			if runtime.IsOpenharmony {
-				fmt.Printf("mygo: press lost id=%d dragX=%.1f seen=%d frame=%d\n", p.id, p.dragX, p.seen, rt.frame)
+				platform.Diagf("mygo: press lost id=%d dragX=%.1f seen=%d frame=%d\n", p.id, p.dragX, p.seen, rt.frame)
 			}
 			rt.endPress(input, x, y)
 			// A frame built anew for the press ended and what the handler
