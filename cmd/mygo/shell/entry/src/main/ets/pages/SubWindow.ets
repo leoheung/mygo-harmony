@@ -2,6 +2,9 @@ import native from 'libentry.so';
 import { display } from '@kit.ArkUI';
 import { windowIds } from './windows';
 
+// The overlay field's text as the edits carried it, as the main page's.
+let subImeMirror: string = '';
+
 // A MyGo window beyond the first: its own OS window, its own XComponent.
 // MyGo draws into it exactly as it draws into the main one. The page also
 // hosts the window that moved in as the first one closed, which the app's
@@ -14,7 +17,7 @@ struct SubWindow {
   // The keyboard's state, as the Go runtime tells it: only the page whose
   // window the state belongs to shows the overlay that types into it.
   @StorageLink('imeOn') imeOn: boolean = false;
-  @StorageLink('imeText') imeText: string = '';
+  @StorageLink('imeText') @Watch('onImeText') imeText: string = '';
   @StorageLink('imeX') imeX: number = 0;
   @StorageLink('imeY') imeY: number = 0;
   @StorageLink('imeW') imeW: number = 1;
@@ -27,6 +30,11 @@ struct SubWindow {
     if (id !== undefined) {
       this.windowId = id;
     }
+    subImeMirror = this.imeText;
+  }
+
+  onImeText(): void {
+    subImeMirror = this.imeText;
   }
 
   build() {
@@ -34,6 +42,11 @@ struct SubWindow {
       XComponent({ id: `mygo${this.windowId}`, type: 'surface', libraryname: 'entry' })
         .width('100%')
         .height('100%')
+        // The surface takes the keyboard's focus, or no key ever reaches
+        // the native dispatch: ArkUI gives keys only to the focused node.
+        .focusable(true)
+        .focusOnTouch(true)
+        .defaultFocus(true)
         .onAreaChange((oldArea: Area, newArea: Area) => {
           const w = Number(newArea.width);
           const h = Number(newArea.height);
@@ -45,14 +58,43 @@ struct SubWindow {
           }
         })
       if (this.imeOn && this.imeWin === this.windowId) {
+        // As the main page's overlay: the field takes the keyboard as it
+        // appears, each edit is carried as it happens, and onChange nets
+        // what those miss as a whole-text replace.
         TextInput({ text: this.imeText })
+          .id(`mygoIme${this.windowId}`)
           .position({ x: this.imeX, y: this.imeY })
-          .width(this.imeW)
-          .height(this.imeH)
+          .width(Math.max(this.imeW, 24))
+          .height(Math.max(this.imeH, 24))
           .opacity(0.02)
           .caretColor(Color.Transparent)
+          .defaultFocus(true)
+          .enableKeyboardOnFocus(true)
+          .onWillInsert((v: InsertValue): boolean => {
+            subImeMirror = subImeMirror.slice(0, v.insertOffset) + v.insertValue + subImeMirror.slice(v.insertOffset);
+            native.textInputEvent(JSON.stringify({
+              text: v.insertValue, composing: false,
+              from: v.insertOffset, to: v.insertOffset, win: this.windowId
+            }));
+            return true;
+          })
+          .onWillDelete((v: DeleteValue): boolean => {
+            const n = v.deleteValue.length;
+            const from = v.direction === TextDeleteDirection.BACKWARD ? v.deleteOffset - n : v.deleteOffset;
+            subImeMirror = subImeMirror.slice(0, from) + subImeMirror.slice(from + n);
+            native.textInputEvent(JSON.stringify({
+              text: '', composing: false, from: from, to: from + n, win: this.windowId
+            }));
+            return true;
+          })
           .onChange((v: string) => {
-            native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0, win: this.windowId }));
+            if (v !== subImeMirror) {
+              native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0, win: this.windowId, full: true }));
+            }
+            subImeMirror = v;
+          })
+          .onBlur(() => {
+            focusControl.requestFocus(`mygo${this.windowId}`);
           })
       }
     }

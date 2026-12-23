@@ -14,6 +14,11 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 
 class Empty {}
 
+// The overlay field's text as the edits carried it: onChange sends only
+// what onWillInsert/onWillDelete missed (an input method's candidate
+// commit), so a plain keystroke never replaces the whole text twice.
+let imeMirror: string = '';
+
 class TextResult {
   text: string = '';
 }
@@ -413,6 +418,7 @@ struct Index {
       const win = (s.win as number) ?? 0;
       AppStorage.setOrCreate('imeOn', s.on as boolean);
       AppStorage.setOrCreate('imeText', s.text as string);
+      imeMirror = (s.text as string) ?? '';
       AppStorage.setOrCreate('imeX', s.x as number);
       AppStorage.setOrCreate('imeY', s.y as number);
       AppStorage.setOrCreate('imeW', Math.max(1, s.w as number));
@@ -454,6 +460,11 @@ struct Index {
       XComponent({ id: 'mygo', type: 'surface', libraryname: 'entry' })
         .width('100%')
         .height('100%')
+        // The surface takes the keyboard's focus, or no key ever reaches
+        // the native dispatch: ArkUI gives keys only to the focused node.
+        .focusable(true)
+        .focusOnTouch(true)
+        .defaultFocus(true)
         .onAreaChange((oldArea: Area, newArea: Area) => {
           const w = Number(newArea.width);
           const h = Number(newArea.height);
@@ -472,14 +483,48 @@ struct Index {
           }
         })
       if (this.imeOn && this.imeWin === 0) {
+        // The invisible field takes the keyboard as it appears: without
+        // the focus no input method binds to it and no character comes.
+        // onWillInsert/onWillDelete carry each edit as it happens (the
+        // caret stays where the content put it); onChange is the net for
+        // what those miss (a candidate commit), as a whole-text replace.
         TextInput({ text: this.imeText })
+          .id('mygoIme0')
           .position({ x: this.imeX, y: this.imeY })
-          .width(this.imeW)
-          .height(this.imeH)
+          .width(Math.max(this.imeW, 24))
+          .height(Math.max(this.imeH, 24))
           .opacity(0.02)
           .caretColor(Color.Transparent)
+          .defaultFocus(true)
+          .enableKeyboardOnFocus(true)
+          .onWillInsert((v: InsertValue): boolean => {
+            imeMirror = imeMirror.slice(0, v.insertOffset) + v.insertValue + imeMirror.slice(v.insertOffset);
+            native.textInputEvent(JSON.stringify({
+              text: v.insertValue, composing: false,
+              from: v.insertOffset, to: v.insertOffset, win: 0
+            }));
+            return true;
+          })
+          .onWillDelete((v: DeleteValue): boolean => {
+            const n = v.deleteValue.length;
+            const from = v.direction === TextDeleteDirection.BACKWARD ? v.deleteOffset - n : v.deleteOffset;
+            imeMirror = imeMirror.slice(0, from) + imeMirror.slice(from + n);
+            native.textInputEvent(JSON.stringify({
+              text: '', composing: false, from: from, to: from + n, win: 0
+            }));
+            return true;
+          })
           .onChange((v: string) => {
-            native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0, win: 0 }));
+            // The edits onWillInsert/onWillDelete carried already match
+            // the field: only what they missed (a candidate commit) is
+            // sent, as the whole text replacing the field's own.
+            if (v !== imeMirror) {
+              native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0, win: 0, full: true }));
+            }
+            imeMirror = v;
+          })
+          .onBlur(() => {
+            focusControl.requestFocus('mygo');
           })
       }
       }
