@@ -461,8 +461,109 @@ func (b *backend) takeInput(id int) {
 func mygo_touch_id(win C.ulonglong, phase C.int, id C.int, x, y, pressure C.double) {
 	if b := current(); b != nil {
 		b.takeInput(int(win))
+		b.arbitrateTouch(int(win), phase, id, x, y, pressure)
 	}
-	mygo_touch(phase, id, x, y, pressure)
+}
+
+// touchDown is a finger's landing that waits to learn whose it is: the
+// system mirrors a pressed mouse into the component's touch dispatch
+// (measured: a press and its held moves come of both), and that mirror's
+// pan would end the mouse's drag as a scroll gesture takes it. The touch
+// that no mouse claims within the moment is the finger's.
+type touchDown struct {
+	id               C.int
+	x, y, pressure   C.double
+	state            int // 0 waiting, 1 delivered, 2 dropped
+	timer            *time.Timer
+}
+
+// touchDownWait is how long a landing waits for the mouse's press that
+// may claim it: the mirror comes within the millisecond.
+const touchDownWait = 30 * time.Millisecond
+
+// arbitrateTouch takes the touches of the window win. One that comes while
+// a mouse button presses there is the mirror, and goes. A landing waits
+// for the mouse's claim; what moves or lifts claims it a finger's.
+func (b *backend) arbitrateTouch(win int, phase C.int, id C.int, x, y, pressure C.double) {
+	b.mu.Lock()
+	if b.mouseHeld == nil {
+		b.mouseHeld = map[int]int{}
+		b.pendDown = map[int]*touchDown{}
+	}
+	held := b.mouseHeld[win] > 0
+	b.mu.Unlock()
+	switch int(phase) {
+	case 0:
+		if held {
+			return
+		}
+		p := &touchDown{id: id, x: x, y: y, pressure: pressure}
+		b.mu.Lock()
+		b.pendDown[win] = p
+		b.mu.Unlock()
+		p.timer = time.AfterFunc(touchDownWait, func() {
+			b.push(func() {
+				b.mu.Lock()
+				if p.state != 0 {
+					b.mu.Unlock()
+					return
+				}
+				p.state = 1
+				b.mu.Unlock()
+				mygo_touch(0, id, x, y, pressure)
+			})
+		})
+	case 1, 2, 3:
+		if held {
+			return
+		}
+		b.flushTouchDown(win)
+		mygo_touch(phase, id, x, y, pressure)
+	}
+}
+
+// flushTouchDown delivers the landing that waits, which the finger's next
+// touch claims a finger's.
+func (b *backend) flushTouchDown(win int) {
+	b.mu.Lock()
+	p := b.pendDown[win]
+	if p != nil && p.state == 0 {
+		p.state = 1
+		p.timer.Stop()
+	} else {
+		p = nil
+	}
+	b.mu.Unlock()
+	if p != nil {
+		mygo_touch(0, p.id, p.x, p.y, p.pressure)
+	}
+}
+
+// dropTouchDown takes the landing back, which the mouse's press claims
+// the mouse's own.
+func (b *backend) dropTouchDown(win int) {
+	b.mu.Lock()
+	p := b.pendDown[win]
+	delete(b.pendDown, win)
+	if p != nil && p.state == 0 {
+		p.state = 2
+		p.timer.Stop()
+	}
+	b.mu.Unlock()
+}
+
+// noteMouse counts the mouse's presses of the window win, which the
+// touches measure their mirror by.
+func (b *backend) noteMouse(win, d int) {
+	b.mu.Lock()
+	if b.mouseHeld == nil {
+		b.mouseHeld = map[int]int{}
+	}
+	b.mouseHeld[win] += d
+	if b.mouseHeld[win] <= 0 {
+		delete(b.mouseHeld, win)
+	}
+	b.mu.Unlock()
 }
 
 // mygo_mouse_id delivers a mouse event of the window id.
@@ -470,7 +571,15 @@ func mygo_touch_id(win C.ulonglong, phase C.int, id C.int, x, y, pressure C.doub
 //export mygo_mouse_id
 func mygo_mouse_id(win C.ulonglong, phase C.int, x, y C.double, button C.int) {
 	if b := current(); b != nil {
-		b.takeInput(int(win))
+		w := int(win)
+		b.takeInput(w)
+		switch int(phase) {
+		case 0:
+			b.noteMouse(w, 1)
+			b.dropTouchDown(w)
+		case 2, 3:
+			b.noteMouse(w, -1)
+		}
 	}
 	mygo_mouse(phase, x, y, button)
 }

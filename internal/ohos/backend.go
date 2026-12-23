@@ -34,6 +34,12 @@ type backend struct {
 	quit     bool
 	tid      int
 
+	// What the input arbitrator keeps (arbitrateTouch): the windows a
+	// mouse button presses, and the touch of a window that may be the
+	// mouse the system mirrors, waiting to learn whose it is.
+	mouseHeld map[int]int
+	pendDown  map[int]*touchDown
+
 	h    platform.AppHandler
 	opts platform.AppOptions
 }
