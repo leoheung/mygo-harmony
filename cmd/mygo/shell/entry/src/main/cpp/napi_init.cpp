@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 #include "native_buffer/buffer_common.h"
 #include "native_window/external_window.h"
 
@@ -29,6 +30,7 @@ void mygo_mouse(int phase, double x, double y, int button);
 void mygo_mouse_id(unsigned long long win, int phase, double x, double y, int button);
 void mygo_key(int down, int code, char *text);
 void mygo_key_id(unsigned long long win, int down, int code, char *text);
+void mygo_focus_id(unsigned long long win, int focused);
 void mygo_scroll(double dx, double dy);
 void mygo_scroll_at(double dx, double dy, double x, double y);
 void mygo_scroll_id(unsigned long long win, double dx, double dy, double x, double y);
@@ -164,13 +166,29 @@ static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
 static void DispatchKeyEventCB(OH_NativeXComponent *component, void *window) {
     OH_NativeXComponent_KeyEvent *ev = nullptr;
     if (OH_NativeXComponent_GetKeyEvent(component, &ev) != 0 || ev == nullptr) {
+        LOGI("key id=%{public}llu get failed", ComponentID(component));
         return;
     }
     OH_NativeXComponent_KeyAction action = OH_NATIVEXCOMPONENT_KEY_ACTION_UNKNOWN;
     OH_NativeXComponent_GetKeyEventAction(ev, &action);
     OH_NativeXComponent_KeyCode code = static_cast<OH_NativeXComponent_KeyCode>(0);
     OH_NativeXComponent_GetKeyEventCode(ev, &code);
+    LOGI("key id=%{public}llu a%{public}d c%{public}d",
+         ComponentID(component), (int)action, (int)code);
     mygo_key_id(ComponentID(component), action == OH_NATIVEXCOMPONENT_KEY_ACTION_UP ? 0 : 1, (int)code, nullptr);
+}
+
+// The XComponent gaining or losing the keyboard's focus: the content lets
+// go of the keys held when it loses it, and the log says whether the
+// surface ever takes the focus at all.
+static void DispatchFocusEventCB(OH_NativeXComponent *component, void *window) {
+    LOGI("focus id=%{public}llu on", ComponentID(component));
+    mygo_focus_id(ComponentID(component), 1);
+}
+
+static void DispatchBlurEventCB(OH_NativeXComponent *component, void *window) {
+    LOGI("focus id=%{public}llu off", ComponentID(component));
+    mygo_focus_id(ComponentID(component), 0);
 }
 
 static OH_NativeXComponent_Callback g_callback = {
@@ -296,12 +314,20 @@ static napi_value TextInputEvent(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    char buf[4096] = {0};
+    // The whole text of a commit message may ride along: a truncation
+    // would break the JSON and drop the edit silently.
     size_t len = 0;
     if (argc > 0) {
-        napi_get_value_string_utf8(env, argv[0], buf, sizeof(buf) - 1, &len);
+        napi_get_value_string_utf8(env, argv[0], nullptr, 0, &len);
     }
-    mygo_text_input(buf);
+    if (len == 0 || len > 1024 * 1024) {
+        return nullptr;
+    }
+    std::vector<char> buf(len + 1, 0);
+    if (argc > 0) {
+        napi_get_value_string_utf8(env, argv[0], buf.data(), buf.size(), &len);
+    }
+    mygo_text_input(buf.data());
     return nullptr;
 }
 
@@ -521,6 +547,8 @@ static napi_value Init(napi_env env, napi_value exports) {
             OH_NativeXComponent_RegisterCallback(component, &g_callback);
             OH_NativeXComponent_RegisterMouseEventCallback(component, &g_mouse);
             OH_NativeXComponent_RegisterKeyEventCallback(component, DispatchKeyEventCB);
+            OH_NativeXComponent_RegisterFocusEventCallback(component, DispatchFocusEventCB);
+            OH_NativeXComponent_RegisterBlurEventCallback(component, DispatchBlurEventCB);
             OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCB);
             OH_NativeXComponent_RegisterSurfaceShowCallback(component, OnSurfaceShowCB);
             OH_NativeXComponent_RegisterSurfaceHideCallback(component, OnSurfaceHideCB);
