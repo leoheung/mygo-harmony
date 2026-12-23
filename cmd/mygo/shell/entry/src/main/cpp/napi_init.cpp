@@ -125,8 +125,8 @@ static void DispatchTouchEventCB(OH_NativeXComponent *component, void *window) {
         case OH_NATIVEXCOMPONENT_CANCEL: phase = 3; break;
         default: phase = 1; break;
     }
-    LOGI("touch id=%llu p%d f%lld %.1f,%.1f n%d",
-         ComponentID(component), phase, (long long)event.touchPoints[0].id,
+    LOGI("touch id=%{public}llu p%{public}d f%{public}d %{public}.1f,%{public}.1f n%{public}d",
+         ComponentID(component), phase, (int)event.touchPoints[0].id,
          event.touchPoints[0].x / g_density, event.touchPoints[0].y / g_density,
          (int)event.numPoints);
     mygo_touch_id(ComponentID(component), phase, (int)event.touchPoints[0].id,
@@ -134,7 +134,7 @@ static void DispatchTouchEventCB(OH_NativeXComponent *component, void *window) {
 }
 
 static void DispatchHoverEventCB(OH_NativeXComponent *component, bool isHover) {
-    LOGI("hover id=%llu %d", ComponentID(component), isHover ? 1 : 0);
+    LOGI("hover id=%{public}llu %{public}d", (long long)ComponentID(component), isHover ? 1 : 0);
 }
 
 static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
@@ -155,8 +155,9 @@ static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
     } else if (ev.button == OH_NATIVEXCOMPONENT_MIDDLE_BUTTON) {
         button = 2;
     }
-    LOGI("mouse id=%llu p%d b%d %.1f,%.1f",
-         ComponentID(component), phase, button, ev.x / g_density, ev.y / g_density);
+    LOGI("mouse id=%{public}llu a%{public}d b%{public}x p%{public}d %{public}.1f,%{public}.1f",
+         (long long)ComponentID(component), (int)ev.action, (int)ev.button, phase,
+         ev.x / g_density, ev.y / g_density);
     mygo_mouse_id(ComponentID(component), phase, ev.x / g_density, ev.y / g_density, button);
 }
 
