@@ -71,6 +71,11 @@ struct SubWindow {
           .caretColor(Color.Transparent)
           .defaultFocus(true)
           .enableKeyboardOnFocus(true)
+          .onAppear(() => {
+            // As the main page: take the focus once, on mount.
+            console.info(`MYGOIME appear overlay${this.windowId}`);
+            focusControl.requestFocus(`mygoIme${this.windowId}`);
+          })
           .onFocus(() => {
             console.info(`MYGOIME focus overlay${this.windowId}`);
           })

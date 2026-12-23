@@ -502,6 +502,14 @@ struct Index {
           .caretColor(Color.Transparent)
           .defaultFocus(true)
           .enableKeyboardOnFocus(true)
+          .onAppear(() => {
+            // defaultFocus only fires at the page's first build; this
+            // field mounts later, when the content asks for the keyboard,
+            // and ArkUI leaves the focus on the surface. Take it once,
+            // here, so the input method binds its session to the field.
+            console.info('MYGOIME appear overlay0');
+            focusControl.requestFocus('mygoIme0');
+          })
           .onFocus(() => {
             console.info('MYGOIME focus overlay0');
           })
