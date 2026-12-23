@@ -108,15 +108,56 @@ static void OnFrameCB(OH_NativeXComponent *component, uint64_t timestamp, uint64
     mygo_frame();
 }
 
-// Touch and mouse input comes from the host's ArkTS pages, whose events
-// say what they came from (a mouse, a touchpad, a finger): the component's
-// own touch dispatch carries no such source, and a mouse's press moving
-// would land in the finger's scroll gestures. The callbacks of the
-// component's touch dispatch stay for the struct, and answer nothing.
-
+// Touch and mouse input comes from the component's own dispatch: the
+// host's ArkTS events on the surface never came on the device, so the
+// pages take none of these. The dispatch tells no mouse from a finger,
+// which the mouse's own callback answers apart, and the log of every
+// event says what came, for the drags that puzzle.
 static void DispatchTouchEventCB(OH_NativeXComponent *component, void *window) {
-    (void)component;
-    (void)window;
+    OH_NativeXComponent_TouchEvent event;
+    if (OH_NativeXComponent_GetTouchEvent(component, window, &event) != 0 || event.numPoints == 0) {
+        return;
+    }
+    int phase = 1;
+    switch (event.type) {
+        case OH_NATIVEXCOMPONENT_DOWN: phase = 0; break;
+        case OH_NATIVEXCOMPONENT_UP: phase = 2; break;
+        case OH_NATIVEXCOMPONENT_CANCEL: phase = 3; break;
+        default: phase = 1; break;
+    }
+    LOGI("touch id=%llu p%d f%lld %.1f,%.1f n%d",
+         ComponentID(component), phase, (long long)event.touchPoints[0].id,
+         event.touchPoints[0].x / g_density, event.touchPoints[0].y / g_density,
+         (int)event.numPoints);
+    mygo_touch_id(ComponentID(component), phase, (int)event.touchPoints[0].id,
+                  event.touchPoints[0].x / g_density, event.touchPoints[0].y / g_density, 0.0);
+}
+
+static void DispatchHoverEventCB(OH_NativeXComponent *component, bool isHover) {
+    LOGI("hover id=%llu %d", ComponentID(component), isHover ? 1 : 0);
+}
+
+static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
+    OH_NativeXComponent_MouseEvent ev;
+    if (OH_NativeXComponent_GetMouseEvent(component, window, &ev) != 0) {
+        return;
+    }
+    int phase = 1;
+    switch (ev.action) {
+        case OH_NATIVEXCOMPONENT_MOUSE_PRESS: phase = 0; break;
+        case OH_NATIVEXCOMPONENT_MOUSE_RELEASE: phase = 2; break;
+        case OH_NATIVEXCOMPONENT_MOUSE_CANCEL: phase = 3; break;
+        default: phase = 1; break;
+    }
+    int button = 0;
+    if (ev.button == OH_NATIVEXCOMPONENT_RIGHT_BUTTON) {
+        button = 1;
+    } else if (ev.button == OH_NATIVEXCOMPONENT_MIDDLE_BUTTON) {
+        button = 2;
+    }
+    LOGI("mouse id=%llu p%d b%d %.1f,%.1f",
+         ComponentID(component), phase, button, ev.x / g_density, ev.y / g_density);
+    mygo_mouse_id(ComponentID(component), phase, ev.x / g_density, ev.y / g_density, button);
 }
 
 static void DispatchKeyEventCB(OH_NativeXComponent *component, void *window) {
@@ -136,6 +177,11 @@ static OH_NativeXComponent_Callback g_callback = {
     .OnSurfaceChanged = OnSurfaceChangedCB,
     .OnSurfaceDestroyed = OnSurfaceDestroyedCB,
     .DispatchTouchEvent = DispatchTouchEventCB,
+};
+
+static OH_NativeXComponent_MouseEvent_Callback g_mouse = {
+    .DispatchMouseEvent = DispatchMouseEventCB,
+    .DispatchHoverEvent = DispatchHoverEventCB,
 };
 
 // ---- Go -> ArkTS ----
@@ -472,6 +518,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         if (napi_unwrap(env, exportInstance, reinterpret_cast<void **>(&component)) == napi_ok && component) {
             LOGI("registering XComponent callbacks");
             OH_NativeXComponent_RegisterCallback(component, &g_callback);
+            OH_NativeXComponent_RegisterMouseEventCallback(component, &g_mouse);
             OH_NativeXComponent_RegisterKeyEventCallback(component, DispatchKeyEventCB);
             OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCB);
             OH_NativeXComponent_RegisterSurfaceShowCallback(component, OnSurfaceShowCB);
