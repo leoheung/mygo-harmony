@@ -27,6 +27,7 @@ type ohEngine struct {
 	scaled map[[2]uint64]uintptr
 	appFonts []FontFamily
 	appTypefaces map[string]uintptr
+	fallbacks map[string]*Font
 }
 
 func newEngine() engine {
@@ -37,6 +38,7 @@ func newEngine() engine {
 		fonts:  map[string]*Font{},
 		scaled: map[[2]uint64]uintptr{},
 		appTypefaces: map[string]uintptr{},
+		fallbacks: map[string]*Font{},
 	}
 	e.mgr = ohFontMgrCreate()
 	return e
@@ -75,6 +77,61 @@ func (e *ohEngine) font(style Style) *Font {
 	f.strikeTop = size * 0.30
 	f.strikeThick = maxf(1, size/14)
 	e.fonts[key] = f
+	return f
+}
+
+// fallbackFont matches a typeface that holds r, for a style whose own
+// family lacks it (HarmonyOS Sans has no CJK; the manager knows Noto).
+// The metrics come from the fallback itself, so the line height and the
+// underline sit where that font puts them.
+func (e *ohEngine) fallbackFont(style Style, r rune) *Font {
+	size := style.Size
+	if size <= 0 {
+		size = 14
+	}
+	weight := style.Weight
+	if weight == 0 {
+		weight = 400
+	}
+	family := ohFamily(style.Family)
+	key := family + "|" + strconv.FormatFloat(float64(size), 'f', 3, 32) + "|" +
+		strconv.Itoa(weight) + "|" + strconv.FormatBool(style.Italic) + "|" + string(r)
+	if f, ok := e.fallbacks[key]; ok {
+		return f
+	}
+	slant := int32(ohFontStyleNormal)
+	if style.Italic {
+		slant = ohFontStyleItalic
+	}
+	st := ohFontStyle{Weight: int32(weight), Width: ohFontWidthNormal, Slant: slant}
+	var name *byte
+	var keep []byte
+	if family != "" {
+		keep = append([]byte(family), 0)
+		name = &keep[0]
+	}
+	tf := ohFontMgrMatchFamilyStyleCharacter(e.mgr, name, st, 0, 0, int32(r))
+	if tf == 0 {
+		e.fallbacks[key] = nil
+		return nil
+	}
+	f := &Font{Size: size, native: tf}
+	m := ohMetrics{}
+	ohFontGetMetrics(e.fontFor(f, size), &m)
+	f.Ascent = -m.Ascent
+	f.Descent = m.Descent
+	f.LineGap = m.Leading
+	if f.Ascent <= 0 {
+		f.Ascent = size * 0.8
+	}
+	if f.Descent <= 0 {
+		f.Descent = size * 0.2
+	}
+	f.underlineTop = size * 0.10
+	f.underlineThick = maxf(1, size/14)
+	f.strikeTop = size * 0.30
+	f.strikeThick = maxf(1, size/14)
+	e.fallbacks[key] = f
 	return f
 }
 
@@ -156,12 +213,13 @@ func (e *ohEngine) shape(text []rune, style Style, spans []Span, width float32, 
 	pen := float32(0)
 	for _, s := range segments(text, style, spans) {
 		f := e.font(s.style)
-		buf, _ := utf8Text(text[s.start:s.end])
+		runes := text[s.start:s.end]
+		buf, _ := utf8Text(runes)
 		if len(buf) == 0 {
 			continue
 		}
 		nf := e.fontFor(f, f.Size)
-		gids := make([]uint16, len(text[s.start:s.end])+2)
+		gids := make([]uint16, len(runes)+2)
 		n := int(ohFontTextToGlyphs(nf, unsafe.Pointer(&buf[0]), uint32(len(buf)),
 			ohTextEncodingUTF8, &gids[0], int32(len(gids))))
 		if n <= 0 || n > len(gids) {
@@ -169,18 +227,72 @@ func (e *ohEngine) shape(text []rune, style Style, spans []Span, width float32, 
 		}
 		widths := make([]float32, n)
 		ohFontGetWidths(nf, &gids[0], int32(n), &widths[0])
-		for i := 0; i < n; i++ {
-			adv := widths[i] + s.style.LetterSpacing
-			glyphs = append(glyphs, Glyph{
-				Font:    f,
-				ID:      uint32(gids[i]),
-				Size:    f.Size,
-				X:       pen,
-				Advance: adv,
-				Cluster: s.start + i,
-				Runes:   1,
-			})
-			pen += adv
+		// The matched family may not hold every rune: HarmonyOS Sans has
+		// no CJK, and a gid of 0 is the .notdef box the user reads as "?".
+		// Split the segment where the font runs out and let the font
+		// manager match a fallback for those runes (Noto Sans CJK).
+		type piece struct {
+			a, z int // rune range within the segment
+			f    *Font
+			gids []uint16
+			ws   []float32
+		}
+		var pieces []piece
+		a := 0
+		for a < n {
+			z := a + 1
+			if gids[a] == 0 && a < len(runes) && runes[a] != ' ' {
+				// A run the font lacks: one fallback typeface for the
+				// whole run, shaped together so its own ligatures hold.
+				for z < n && z < len(runes) && gids[z] == 0 {
+					z++
+				}
+				ff := e.fallbackFont(s.style, runes[a])
+				if ff != nil && ff != f {
+					pieces = append(pieces, piece{a: a, z: z, f: ff})
+				} else {
+					pieces = append(pieces, piece{a: a, z: z, f: f, gids: gids[a:z], ws: widths[a:z]})
+				}
+			} else {
+				for z < n && !(gids[z] == 0 && z < len(runes) && runes[z] != ' ') {
+					z++
+				}
+				pieces = append(pieces, piece{a: a, z: z, f: f, gids: gids[a:z], ws: widths[a:z]})
+			}
+			a = z
+		}
+		for _, pc := range pieces {
+			pg, pw := pc.gids, pc.ws
+			if pg == nil {
+				sub := runes[pc.a:pc.z]
+				sbuf, _ := utf8Text(sub)
+				if len(sbuf) == 0 {
+					continue
+				}
+				pnf := e.fontFor(pc.f, pc.f.Size)
+				pg = make([]uint16, len(sub)+2)
+				pn := int(ohFontTextToGlyphs(pnf, unsafe.Pointer(&sbuf[0]), uint32(len(sbuf)),
+					ohTextEncodingUTF8, &pg[0], int32(len(pg))))
+				if pn <= 0 || pn > len(pg) {
+					continue
+				}
+				pg = pg[:pn]
+				pw = make([]float32, pn)
+				ohFontGetWidths(pnf, &pg[0], int32(pn), &pw[0])
+			}
+			for i := range pg {
+				adv := pw[i] + s.style.LetterSpacing
+				glyphs = append(glyphs, Glyph{
+					Font:    pc.f,
+					ID:      uint32(pg[i]),
+					Size:    pc.f.Size,
+					X:       pen,
+					Advance: adv,
+					Cluster: s.start + pc.a + i,
+					Runes:   1,
+				})
+				pen += adv
+			}
 		}
 	}
 	if len(glyphs) == 0 {
