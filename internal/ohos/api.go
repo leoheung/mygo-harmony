@@ -485,7 +485,10 @@ func mygo_mouse(phase C.int, x, y C.double, button C.int) {
 	b.push(func() { b.deliver(ev) })
 }
 
-// mygo_key delivers a key event by its HarmonyOS key code.
+// mygo_key delivers a key event by its HarmonyOS key code, which keys.go
+// translates to the codes and keys the content reads, with the modifiers
+// held and the characters typed. The translation runs on the main thread,
+// where its state lives.
 //
 //export mygo_key
 func mygo_key(down C.int, code C.int, text *C.char) {
@@ -493,15 +496,41 @@ func mygo_key(down C.int, code C.int, text *C.char) {
 	if b == nil {
 		return
 	}
-	kind := platform.KeyPressed
-	if down == 0 {
-		kind = platform.KeyReleased
-	}
-	ev := platform.SurfaceEvent{Kind: kind, Code: platform.KeyCode(code)}
+	pressed, hc := down != 0, int(code)
+	var typed string
 	if text != nil {
-		ev.Text = C.GoString(text)
+		typed = C.GoString(text)
 	}
-	b.push(func() { b.deliver(ev) })
+	b.push(func() {
+		for _, ev := range keys.keyEvents(pressed, hc) {
+			b.deliver(ev)
+		}
+		if typed != "" {
+			b.deliver(platform.SurfaceEvent{Kind: platform.TextInput, Text: typed})
+		}
+	})
+}
+
+// mygo_focus_id reports the XComponent of the window id gaining (1) or
+// losing (0) the keyboard's focus: the content lets go of the keys held
+// when it loses it, as their releases go to the window that took it.
+//
+//export mygo_focus_id
+func mygo_focus_id(win C.ulonglong, focused C.int) {
+	b := current()
+	if b == nil {
+		return
+	}
+	id, on := int(win), focused != 0
+	b.push(func() {
+		b.takeInput(id)
+		if on {
+			b.deliver(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
+		} else {
+			keys.reset()
+			b.deliver(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
+		}
+	})
 }
 
 // mygo_surface_created_id is mygo_surface_created for a window identified by

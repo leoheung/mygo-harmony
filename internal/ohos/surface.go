@@ -22,6 +22,11 @@ type surface struct {
 	frameWanted bool
 	occluded    bool
 	gone        bool
+
+	// imeText mirrors the overlay field's text, as the state last gave it
+	// and the edits since changed it: a full replace (an input method's
+	// candidate commit) covers exactly this much.
+	imeText string
 }
 
 func (s *surface) setNative(native uintptr, widthPx, heightPx, scale float64) {
