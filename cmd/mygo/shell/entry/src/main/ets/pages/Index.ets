@@ -10,6 +10,7 @@ import { webCommand } from './webs';
 import { webview } from '@kit.ArkWeb';
 import { MyGoPage } from './MyGoPage';
 import { webControllers } from './webs';
+import { imeKeyForContent } from './imekeys';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 
 class Empty {}
@@ -394,12 +395,23 @@ struct Index {
   // window shows the overlay that types into it, and only the one whose
   // window the state belongs to does.
   @StorageLink('imeOn') imeOn: boolean = false;
-  @StorageLink('imeText') imeText: string = '';
+  @StorageLink('imeText') @Watch('onImeText') imeText: string = '';
   @StorageLink('imeX') imeX: number = 0;
   @StorageLink('imeY') imeY: number = 0;
   @StorageLink('imeW') imeW: number = 1;
   @StorageLink('imeH') imeH: number = 1;
   @StorageLink('imeWin') imeWin: number = 0;
+
+  onImeText(): void {
+    imeMirror = this.imeText;
+    // A caret move or an edit from elsewhere means the content still
+    // wants the keyboard: if the overlay lost the focus (a click on the
+    // surface took it), take it back, or the input method unbinds and
+    // Shift can no longer toggle the language.
+    if (this.imeOn && this.imeWin === 0) {
+      focusControl.requestFocus('mygoIme0');
+    }
+  }
 
   aboutToAppear(): void {
     console.info('MYGOBOOT index appears');
@@ -523,8 +535,18 @@ struct Index {
             }
             imeMirror = v;
           })
+          .onKeyEvent((e: KeyEvent) => {
+            if (imeKeyForContent(e, 0)) {
+              e.stopPropagation();
+            }
+          })
           .onBlur(() => {
-            focusControl.requestFocus('mygo');
+            // The content still wants the keyboard: keep the session on
+            // the overlay, or the input method unbinds and no candidate
+            // and no Shift toggle ever comes.
+            if (this.imeOn && this.imeWin === 0) {
+              focusControl.requestFocus('mygoIme0');
+            }
           })
       }
       }

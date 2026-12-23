@@ -1,6 +1,7 @@
 import native from 'libentry.so';
 import { display } from '@kit.ArkUI';
 import { windowIds } from './windows';
+import { imeKeyForContent } from './imekeys';
 
 // The overlay field's text as the edits carried it, as the main page's.
 let subImeMirror: string = '';
@@ -35,6 +36,9 @@ struct SubWindow {
 
   onImeText(): void {
     subImeMirror = this.imeText;
+    if (this.imeOn && this.imeWin === this.windowId) {
+      focusControl.requestFocus(`mygoIme${this.windowId}`);
+    }
   }
 
   build() {
@@ -93,8 +97,17 @@ struct SubWindow {
             }
             subImeMirror = v;
           })
+          .onKeyEvent((e: KeyEvent) => {
+            if (imeKeyForContent(e, this.windowId)) {
+              e.stopPropagation();
+            }
+          })
           .onBlur(() => {
-            focusControl.requestFocus(`mygo${this.windowId}`);
+            // As the main page: the session stays on the overlay while
+            // the content wants the keyboard.
+            if (this.imeOn && this.imeWin === this.windowId) {
+              focusControl.requestFocus(`mygoIme${this.windowId}`);
+            }
           })
       }
     }

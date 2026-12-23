@@ -3,6 +3,7 @@ export const resize: (widthVp: number, heightVp: number, density: number) => voi
 export const setTextInputListener: (cb: (json: string) => void) => void;
 
 export const textInputEvent: (json: string) => void;
+export const keyId: (win: number, down: number, code: number) => void;
 
 export const setHostCallListener: (cb: (json: string) => void) => void;
 export const hostReply: (json: string) => void;

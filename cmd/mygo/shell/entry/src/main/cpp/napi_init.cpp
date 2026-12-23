@@ -331,6 +331,20 @@ static napi_value TextInputEvent(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+// KeyId forwards a key the ime overlay caught (Escape, Tab, an edited
+// shortcut) to the content, in the window's own id.
+static napi_value KeyId(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value argv[3];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t win = 0, down = 0, code = 0;
+    if (argc > 0) { napi_get_value_int32(env, argv[0], &win); }
+    if (argc > 1) { napi_get_value_int32(env, argv[1], &down); }
+    if (argc > 2) { napi_get_value_int32(env, argv[2], &code); }
+    mygo_key_id((unsigned long long)win, down, code, nullptr);
+    return nullptr;
+}
+
 static napi_value SetHostCallListener(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
@@ -560,6 +574,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"resize", nullptr, Resize, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setTextInputListener", nullptr, SetTextInputListener, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"textInputEvent", nullptr, TextInputEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"keyId", nullptr, KeyId, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setHostCallListener", nullptr, SetHostCallListener, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"hostReply", nullptr, HostReply, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"windowClosed", nullptr, WindowClosed, nullptr, nullptr, nullptr, napi_default, nullptr},
