@@ -1378,7 +1378,7 @@ func (rt *engine) prune() {
 			gone = false
 		}
 		if gone {
-			if runtime.GOOS == "openharmony" {
+			if runtime.IsOpenharmony {
 				fmt.Printf("mygo: press lost id=%d dragX=%.1f seen=%d frame=%d\n", p.id, p.dragX, p.seen, rt.frame)
 			}
 			rt.endPress(input, x, y)

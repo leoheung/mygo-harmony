@@ -469,7 +469,7 @@ func (rt *engine) pointerMove(x, y float32) {
 		rt.pressed.dragX += dx
 		rt.pressed.dragY += dy
 		rt.pressed.drag.move(rt.now(), dx, dy, x-rt.pointerX, y-rt.pointerY)
-		if runtime.GOOS == "openharmony" {
+		if runtime.IsOpenharmony {
 			fmt.Printf("mygo: drag move id=%d dx=%.1f dragX=%.1f at %.1f,%.1f touch=%v\n", rt.pressed.id, dx, rt.pressed.dragX, x, y, rt.lastPointerTouch)
 		}
 		if rt.pressed.flags&(flagTrackPointer|flagDraggable|flagEditable|flagSelectable) != 0 {
@@ -773,7 +773,7 @@ func (rt *engine) countPress(chain []uint64, target, h *state, n int) int {
 // the press (pointerCancel), which the release then ends without
 // committing what it would.
 func (rt *engine) pointerUp(button, clicks int, canceled bool) {
-	if runtime.GOOS == "openharmony" {
+	if runtime.IsOpenharmony {
 		id, dragX := uint64(0), float32(0)
 		if p := rt.pressed; p != nil {
 			id, dragX = p.id, p.dragX

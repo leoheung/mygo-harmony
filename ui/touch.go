@@ -262,7 +262,7 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 			// width finds: what it drags is often a line, as a split's
 			// handle is, some DIPs from where the finger came down.
 			if d := rt.draggableNear(t.x0, t.y0, axis); d != nil && d != rt.pressed {
-				if runtime.GOOS == "openharmony" {
+				if runtime.IsOpenharmony {
 					fmt.Printf("mygo: a finger drags a draggable beside where it landed, along %d\n", axis)
 				}
 				rt.cancelPress()
@@ -276,7 +276,7 @@ func (rt *engine) touchEvent(ev platform.SurfaceEvent, x, y float32) bool {
 			}
 			t.panning = true
 			t.target, t.axes = rt.panTarget(t.x0, t.y0, axis)
-			if runtime.GOOS == "openharmony" {
+			if runtime.IsOpenharmony {
 				fmt.Printf("mygo: a finger pans along %d of target %d\n", axis, t.target)
 			}
 			if t.waiting {
