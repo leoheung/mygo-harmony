@@ -98,6 +98,32 @@ func (b *backend) Quit() {
 	b.Wake()
 }
 
+// exitHost tells the host the app ended: its loop and windows are gone, so
+// the ability ends too, as nothing of the app's is left on the screen.
+func (b *backend) exitHost() {
+	if _, err := callHost("app.exit", map[string]any{}); err != nil {
+		log.Printf("ohos: app.exit failed: %v", err)
+	}
+}
+
+// allClosed quits the app once its last window did: the host ends the
+// ability with it.
+func (b *backend) allClosed() {
+	b.mu.Lock()
+	windows := len(b.windows)
+	open := false
+	for _, w := range b.windows {
+		if !w.closed {
+			open = true
+			break
+		}
+	}
+	b.mu.Unlock()
+	if windows > 0 && !open {
+		b.Quit()
+	}
+}
+
 // Run runs the event loop on the calling (main) thread.
 func (b *backend) Run() error {
 	b.mu.Lock()
@@ -112,6 +138,7 @@ func (b *backend) Run() error {
 		b.mu.Lock()
 		if b.quit {
 			b.mu.Unlock()
+			b.exitHost()
 			return nil
 		}
 		queue := b.queue

@@ -390,22 +390,34 @@ func mygo_quit() {
 	}
 }
 
-// resizeSurface applies a new native window and size to every window.
+// resizeSurface applies a new native window and size to the windows that
+// draw into it. The host reports the first window's surface without an id:
+// only the windows drawing into that surface take the size, as the windows
+// of their own keep their own, which a resize of the first one's must not
+// overwrite.
 func (b *backend) resizeSurface(native uintptr, widthPx, heightPx, scale float64) {
+	if native == 0 {
+		surfaceMu.Lock()
+		native = surfaceNative
+		surfaceMu.Unlock()
+	}
+	if native == 0 {
+		return
+	}
 	b.mu.Lock()
 	ws := append([]*window(nil), b.windows...)
 	b.mu.Unlock()
 	for _, w := range ws {
-		if native == 0 {
-			native = w.s.native
+		if w.s.native != native {
+			continue
 		}
-		renew := w.s.native != native || w.s.widthPx != widthPx || w.s.heightPx != heightPx
+		renew := w.s.widthPx != widthPx || w.s.heightPx != heightPx
 		w.s.setNative(native, widthPx, heightPx, scale)
 		w.s.gone = false
 		w.s.frameWanted = true
 		if renew {
-			// The EGL surface draws into the window's buffers: a new size or
-			// a new window needs one made on them again.
+			// The EGL surface draws into the window's buffers: a new size
+			// needs one made on them again.
 			w.deliver(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
 		}
 		w.h.Resized()
@@ -491,6 +503,54 @@ func mygo_frame() {
 	if b := current(); b != nil {
 		b.Wake()
 	}
+}
+
+// mygo_surface_shown_id tells whether the XComponent of the window id is
+// on screen: a hidden one is not drawn. The windows hide one at a time, as
+// their own windows do, and the app is active while any of them is.
+//
+//export mygo_surface_shown_id
+func mygo_surface_shown_id(id C.ulonglong, shown C.int) {
+	b := current()
+	if b == nil {
+		return
+	}
+	b.push(func() {
+		b.mu.Lock()
+		var w *window
+		was := false
+		for _, cand := range b.windows {
+			if !cand.s.occluded {
+				was = true
+			}
+			if cand.id == int(id) {
+				w = cand
+			}
+		}
+		if w == nil {
+			b.mu.Unlock()
+			return
+		}
+		w.s.occluded = shown == 0
+		if shown != 0 {
+			w.s.frameWanted = true
+		}
+		now := false
+		for _, cand := range b.windows {
+			if !cand.s.occluded {
+				now = true
+			}
+		}
+		resigned, became := was && !now, !was && now
+		b.mu.Unlock()
+		if resigned {
+			b.h.DidResignActive()
+		}
+		if became {
+			b.h.DidBecomeActive()
+		}
+		b.Wake()
+	})
 }
 
 // mygo_surface_shown tells whether the XComponent is on screen: a hidden
@@ -585,12 +645,19 @@ func mygo_surface_created_id(id C.ulonglong, native C.uintptr_t, width, height, 
 		height: float64(height),
 		scale:  float64(scale),
 	}
-	surfaceMu.Unlock()
 	if uintptr(id) == 0 {
-		// The first window's, which a host of one XComponent tells this way.
-		mygo_surface_created(native, width, height, scale)
-		return
+		// The first window's surface: the ones waiting for a native window
+		// take it here, as hosts of a single XComponent report it without
+		// an id.
+		surfaceNative = uintptr(native)
+		surfaceW = float64(width)
+		surfaceH = float64(height)
+		surfaceScale = float64(scale)
+		surfaceSet = true
 	}
+	surfaceMu.Unlock()
+	notifySurface()
+
 	b := current()
 	if b == nil {
 		return
@@ -608,7 +675,7 @@ func mygo_surface_created_id(id C.ulonglong, native C.uintptr_t, width, height, 
 		if w == nil {
 			return // NewWindow takes it when it comes
 		}
-		renew := w.s.native != uintptr(native)
+		renew := w.s.native != uintptr(native) || w.s.widthPx != float64(width) || w.s.heightPx != float64(height)
 		w.s.setNative(uintptr(native), float64(width), float64(height), float64(scale))
 		w.s.gone = false
 		w.s.frameWanted = true
@@ -718,6 +785,7 @@ func mygo_window_closed(id C.int) {
 		w.visible = false
 		w.s.gone = true
 		w.h.Closed()
+		w.b.allClosed()
 	})
 }
 

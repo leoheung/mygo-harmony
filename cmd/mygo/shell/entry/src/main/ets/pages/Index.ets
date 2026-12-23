@@ -67,6 +67,14 @@ function contentOf(title: string, text: string): notificationManager.Notificatio
 // XComponent, so the desktop manages them (title bar, moving, stacking).
 let windowStageRef: window.WindowStage | undefined = undefined;
 const subWindows: Map<number, window.Window> = new Map<number, window.Window>();
+// The handlers of the subwindows' events, as a window that moves into the
+// app's own one must leave without telling the app it closed.
+const subWindowEvents: Map<number, (event: window.WindowEventType) => void> =
+  new Map<number, (event: window.WindowEventType) => void>();
+// The MyGo window the app's own window shows: the first one at the start,
+// then a subwindow that moved in as the first one closed, since a
+// subwindow cannot outlive the ability's main window.
+let mainHostedId = 0;
 
 // createWebWindow shows the page of a window MyGo makes: the host puts an
 // ArkUI Web component where a native UI window has its XComponent.
@@ -94,12 +102,15 @@ async function createWebWindow(id: number, title: string): Promise<void> {
   await sub.moveWindowTo((60 + id * 40) * density, (60 + id * 40) * density);
   await sub.showWindow();
   console.info(`MYGOWEB shown ${id}`);
-  sub.on('windowEvent', (event: window.WindowEventType): void => {
+  const onEvent = (event: window.WindowEventType): void => {
     if (event === window.WindowEventType.WINDOW_DESTROYED) {
       subWindows.delete(id);
+      subWindowEvents.delete(id);
       native.windowClosed(id);
     }
-  });
+  };
+  sub.on('windowEvent', onEvent);
+  subWindowEvents.set(id, onEvent);
 }
 
 // windowWithTitle makes a subwindow with a title bar when the device
@@ -134,12 +145,15 @@ async function createSubWindow(id: number, title: string, w: number, h: number):
   }
   await sub.moveWindowTo((80 + id * 40) * density, (80 + id * 40) * density);
   await sub.showWindow();
-  sub.on('windowEvent', (event: window.WindowEventType): void => {
+  const onEvent = (event: window.WindowEventType): void => {
     if (event === window.WindowEventType.WINDOW_DESTROYED) {
       subWindows.delete(id);
+      subWindowEvents.delete(id);
       native.windowClosed(id);
     }
-  });
+  };
+  sub.on('windowEvent', onEvent);
+  subWindowEvents.set(id, onEvent);
 }
 
 async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record<string, Object>): Promise<Object> {
@@ -202,28 +216,79 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
     r.paths = uris;
     return r;
   }
+  if (op === 'app.exit') {
+    // The Go runtime's loop ended: the app has nothing left to show, so
+    // the ability ends too.
+    try {
+      await ctx.terminateSelf();
+    } catch (err) {
+      console.error(`MYGO app exit failed: ${JSON.stringify(err)}`);
+    }
+    return new Empty();
+  }
   if (op === 'window.close') {
     const id = args.id as number;
-    if (id === 0) {
-      // The first window is the app's own: closing it on the desktop leaves
-      // the app to its other windows, so here it only leaves the screen
-      // while they live, as the ability ends with it.
-      if (subWindows.size > 0) {
-        const stage = windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage');
-        const main = stage?.getMainWindowSync();
-        if (main !== undefined) {
+    if (id === 0 || id === mainHostedId) {
+      // The window the app's own window shows: a subwindow cannot outlive
+      // the ability's main window, so when MyGo closes it while other
+      // windows are open, the newest of those moves into it instead; with
+      // none left, the ability ends, as nothing is on the screen.
+      const stage = windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage');
+      const main = stage?.getMainWindowSync();
+      const ids = [...subWindows.keys()];
+      if (main !== undefined && ids.length > 0) {
+        const top = ids[ids.length - 1];
+        const sub = subWindows.get(top) as window.Window;
+        let title = '';
+        try {
+          title = sub.getWindowProperties().windowTitle ?? '';
+        } catch (err) {
+          console.warn(`MYGO promoted title failed: ${JSON.stringify(err)}`);
+        }
+        const handler = subWindowEvents.get(top);
+        if (handler !== undefined) {
           try {
-            await main.minimize();
+            sub.off('windowEvent', handler);
           } catch (err) {
-            console.warn(`MYGO minimize main failed: ${JSON.stringify(err)}`);
+            console.warn(`MYGO promoted off failed: ${JSON.stringify(err)}`);
           }
         }
+        subWindows.delete(top);
+        subWindowEvents.delete(top);
+        try {
+          await sub.destroyWindow();
+        } catch (err) {
+          console.warn(`MYGO promoted destroy failed: ${JSON.stringify(err)}`);
+        }
+        // The window lives on in the app's own one: its page takes the
+        // window's XComponent, which the Go runtime binds as it made it.
+        mainHostedId = top;
+        windowIds.push(top);
+        try {
+          await main.setUIContent('pages/SubWindow');
+        } catch (err) {
+          console.error(`MYGO promote page failed: ${JSON.stringify(err)}`);
+        }
+        if (title !== '') {
+          try {
+            await main.setWindowTitle(title);
+          } catch (err) {
+            console.warn(`MYGO promoted set title failed: ${JSON.stringify(err)}`);
+          }
+        }
+        return new Empty();
+      }
+      try {
+        await ctx.terminateSelf();
+      } catch (err) {
+        console.warn(`MYGO terminate failed: ${JSON.stringify(err)}`);
       }
       return new Empty();
     }
     const sub = subWindows.get(id);
     if (sub !== undefined) {
       subWindows.delete(id);
+      subWindowEvents.delete(id);
       await sub.destroyWindow();
     }
     return new Empty();
@@ -244,12 +309,13 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
   }
   if (op === 'window.update') {
     // Later titles and sizes of a window MyGo made: its name on the title
-    // bar, and the size the app asks for. The first window is the app's
-    // own, which the system titled with the module's label so far.
+    // bar, and the size the app asks for. The window the app's own one
+    // shows (the first, or a subwindow that moved in) answers as itself.
     const id = args.id as number;
     const density = display.getDefaultDisplaySync().densityPixels;
-    const win = id === 0
-      ? (windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage'))?.getMainWindowSync()
+    const stage = windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage');
+    const win = (id === 0 || id === mainHostedId)
+      ? stage?.getMainWindowSync()
       : subWindows.get(id);
     if (win !== undefined) {
       if (typeof args.title === 'string') {
@@ -312,12 +378,16 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
 @Component
 struct Index {
   @StorageLink('webMode') webMode: boolean = false;
-  @State imeOn: boolean = false;
-  @State imeText: string = '';
-  @State imeX: number = 0;
-  @State imeY: number = 0;
-  @State imeW: number = 1;
-  @State imeH: number = 1;
+  // The keyboard's state, as the Go runtime tells it: every page of a
+  // window shows the overlay that types into it, and only the one whose
+  // window the state belongs to does.
+  @StorageLink('imeOn') imeOn: boolean = false;
+  @StorageLink('imeText') imeText: string = '';
+  @StorageLink('imeX') imeX: number = 0;
+  @StorageLink('imeY') imeY: number = 0;
+  @StorageLink('imeW') imeW: number = 1;
+  @StorageLink('imeH') imeH: number = 1;
+  @StorageLink('imeWin') imeWin: number = 0;
 
   aboutToAppear(): void {
     console.info('MYGOBOOT index appears');
@@ -333,12 +403,14 @@ struct Index {
     const d = display.getDefaultDisplaySync();
     native.setTextInputListener((json: string) => {
       const s = JSON.parse(json) as Record<string, Object>;
-      this.imeOn = s.on as boolean;
-      this.imeText = s.text as string;
-      this.imeX = s.x as number;
-      this.imeY = s.y as number;
-      this.imeW = Math.max(1, s.w as number);
-      this.imeH = Math.max(1, s.h as number);
+      const win = (s.win as number) ?? 0;
+      AppStorage.setOrCreate('imeOn', s.on as boolean);
+      AppStorage.setOrCreate('imeText', s.text as string);
+      AppStorage.setOrCreate('imeX', s.x as number);
+      AppStorage.setOrCreate('imeY', s.y as number);
+      AppStorage.setOrCreate('imeW', Math.max(1, s.w as number));
+      AppStorage.setOrCreate('imeH', Math.max(1, s.h as number));
+      AppStorage.setOrCreate('imeWin', win);
     });
     native.setHostCallListener((json: string) => {
       const req = JSON.parse(json) as Record<string, Object>;
@@ -392,7 +464,7 @@ struct Index {
             native.scrollId(0, event.getHorizontalAxisValue(), event.getVerticalAxisValue(), event.x, event.y);
           }
         })
-      if (this.imeOn) {
+      if (this.imeOn && this.imeWin === 0) {
         TextInput({ text: this.imeText })
           .position({ x: this.imeX, y: this.imeY })
           .width(this.imeW)
@@ -400,7 +472,7 @@ struct Index {
           .opacity(0.02)
           .caretColor(Color.Transparent)
           .onChange((v: string) => {
-            native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0 }));
+            native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0, win: 0 }));
           })
       }
       }

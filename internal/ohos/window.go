@@ -94,6 +94,7 @@ func (w *window) Close() {
 		w.visible = false
 		go func(id int) { _, _ = callHost("window.close", map[string]int{"id": id}) }(w.id)
 		w.h.Closed()
+		w.b.allClosed()
 	}
 }
 

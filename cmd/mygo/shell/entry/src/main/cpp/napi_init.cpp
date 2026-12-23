@@ -22,6 +22,7 @@ void mygo_surface_resized(double width, double height, double scale);
 void mygo_surface_resized_id(unsigned long long id, double width, double height, double scale);
 void mygo_surface_destroyed();
 void mygo_surface_shown(int shown);
+void mygo_surface_shown_id(unsigned long long id, int shown);
 void mygo_touch(int phase, int id, double x, double y, double pressure);
 void mygo_touch_id(unsigned long long win, int phase, int id, double x, double y, double pressure);
 void mygo_mouse(int phase, double x, double y, int button);
@@ -96,11 +97,11 @@ static void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window) {
 }
 
 static void OnSurfaceShowCB(OH_NativeXComponent *component, void *window) {
-    mygo_surface_shown(1);
+    mygo_surface_shown_id(ComponentID(component), 1);
 }
 
 static void OnSurfaceHideCB(OH_NativeXComponent *component, void *window) {
-    mygo_surface_shown(0);
+    mygo_surface_shown_id(ComponentID(component), 0);
 }
 
 static void OnFrameCB(OH_NativeXComponent *component, uint64_t timestamp, uint64_t targetTimestamp) {
