@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -1376,6 +1378,9 @@ func (rt *engine) prune() {
 			gone = false
 		}
 		if gone {
+			if runtime.GOOS == "openharmony" {
+				fmt.Printf("mygo: press lost id=%d dragX=%.1f seen=%d frame=%d\n", p.id, p.dragX, p.seen, rt.frame)
+			}
 			rt.endPress(input, x, y)
 			// A frame built anew for the press ended and what the handler
 			// did with it, not one only painting again.
