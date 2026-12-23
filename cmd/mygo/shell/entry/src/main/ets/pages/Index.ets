@@ -71,6 +71,9 @@ const subWindows: Map<number, window.Window> = new Map<number, window.Window>();
 // app's own one must leave without telling the app it closed.
 const subWindowEvents: Map<number, (event: window.WindowEventType) => void> =
   new Map<number, (event: window.WindowEventType) => void>();
+// The names of the subwindows, as the window properties have no title to
+// read back when one moves into the app's own window.
+const subTitles: Map<number, string> = new Map<number, string>();
 // The MyGo window the app's own window shows: the first one at the start,
 // then a subwindow that moved in as the first one closed, since a
 // subwindow cannot outlive the ability's main window.
@@ -132,6 +135,7 @@ async function createSubWindow(id: number, title: string, w: number, h: number):
   }
   const sub = await windowWithTitle(stage, id, title);
   subWindows.set(id, sub);
+  subTitles.set(id, title);
   // The page learns which window it draws: every subwindow has a page of
   // its own, and the XComponent of each takes its own name.
   windowIds.push(id);
@@ -235,16 +239,14 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
       // none left, the ability ends, as nothing is on the screen.
       const stage = windowStageRef ?? AppStorage.get<window.WindowStage>('windowStage');
       const main = stage?.getMainWindowSync();
-      const ids = [...subWindows.keys()];
+      const ids: number[] = [];
+      subWindows.forEach((_w: window.Window, k: number): void => {
+        ids.push(k);
+      });
       if (main !== undefined && ids.length > 0) {
         const top = ids[ids.length - 1];
         const sub = subWindows.get(top) as window.Window;
-        let title = '';
-        try {
-          title = sub.getWindowProperties().windowTitle ?? '';
-        } catch (err) {
-          console.warn(`MYGO promoted title failed: ${JSON.stringify(err)}`);
-        }
+        const title = subTitles.get(top) ?? '';
         const handler = subWindowEvents.get(top);
         if (handler !== undefined) {
           try {
@@ -255,6 +257,7 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
         }
         subWindows.delete(top);
         subWindowEvents.delete(top);
+        subTitles.delete(top);
         try {
           await sub.destroyWindow();
         } catch (err) {
@@ -289,6 +292,7 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
     if (sub !== undefined) {
       subWindows.delete(id);
       subWindowEvents.delete(id);
+      subTitles.delete(id);
       await sub.destroyWindow();
     }
     return new Empty();
@@ -321,6 +325,9 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
       if (typeof args.title === 'string') {
         try {
           await win.setWindowTitle(args.title as string);
+          if (id !== 0) {
+            subTitles.set(id, args.title as string);
+          }
         } catch (err) {
           console.warn(`MYGO set title failed: ${JSON.stringify(err)}`);
         }
