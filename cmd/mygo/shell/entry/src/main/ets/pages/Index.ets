@@ -159,11 +159,21 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
   }
   if (op === 'dialog.open') {
     const opts = new picker.DocumentSelectOptions();
-    opts.maxSelectNumber = (args.multiple as boolean) ? 8 : 1;
+    if (args.dir as boolean) {
+      // Folder mode: only 2-in-1 devices support it, and only one folder at a time.
+      opts.selectMode = picker.DocumentSelectMode.FOLDER;
+      opts.maxSelectNumber = 1;
+    } else {
+      opts.maxSelectNumber = (args.multiple as boolean) ? 8 : 1;
+    }
     const view = new picker.DocumentViewPicker(ctx);
     const uris = await view.select(opts);
+    // Picker answers with file://docs/<abs path> URIs; turn them into the
+    // plain filesystem paths the app reads.
+    const paths = uris.map((u: string) =>
+      u.startsWith('file://docs') ? u.slice('file://docs'.length) : u.replace('file://', ''));
     const r = new Paths();
-    r.paths = uris;
+    r.paths = paths;
     return r;
   }
   if (op === 'dialog.save') {
