@@ -186,9 +186,13 @@ static void DispatchFocusEventCB(OH_NativeXComponent *component, void *window) {
     mygo_focus_id(ComponentID(component), 1);
 }
 
+// The surface losing the focus is not the window losing the keyboard:
+// the ime overlay of the same window takes it next, and the content must
+// keep its edit session (a blur here would close the keyboard state and
+// unmount the overlay mid-word). Only the modifier state lets go, as the
+// releases land on whoever took the focus.
 static void DispatchBlurEventCB(OH_NativeXComponent *component, void *window) {
     LOGI("focus id=%{public}llu off", ComponentID(component));
-    mygo_focus_id(ComponentID(component), 0);
 }
 
 static OH_NativeXComponent_Callback g_callback = {

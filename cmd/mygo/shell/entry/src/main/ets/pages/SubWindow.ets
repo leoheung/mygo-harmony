@@ -36,9 +36,6 @@ struct SubWindow {
 
   onImeText(): void {
     subImeMirror = this.imeText;
-    if (this.imeOn && this.imeWin === this.windowId) {
-      focusControl.requestFocus(`mygoIme${this.windowId}`);
-    }
   }
 
   build() {
@@ -74,6 +71,9 @@ struct SubWindow {
           .caretColor(Color.Transparent)
           .defaultFocus(true)
           .enableKeyboardOnFocus(true)
+          .onFocus(() => {
+            console.info(`MYGOIME focus overlay${this.windowId}`);
+          })
           .onWillInsert((v: InsertValue): boolean => {
             subImeMirror = subImeMirror.slice(0, v.insertOffset) + v.insertValue + subImeMirror.slice(v.insertOffset);
             native.textInputEvent(JSON.stringify({
@@ -103,11 +103,8 @@ struct SubWindow {
             }
           })
           .onBlur(() => {
-            // As the main page: the session stays on the overlay while
-            // the content wants the keyboard.
-            if (this.imeOn && this.imeWin === this.windowId) {
-              focusControl.requestFocus(`mygoIme${this.windowId}`);
-            }
+            // As the main page: the focus stays where the user pointed.
+            console.info(`MYGOIME blur overlay${this.windowId}`);
           })
       }
     }

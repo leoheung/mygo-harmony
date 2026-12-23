@@ -527,8 +527,11 @@ func mygo_focus_id(win C.ulonglong, focused C.int) {
 		if on {
 			b.deliver(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 		} else {
+			// The focus went to the ime overlay of the same window, or
+			// to another window whose own focus event follows: the edit
+			// session stays. Only the modifiers let go, as their
+			// releases land on whoever took the focus.
 			keys.reset()
-			b.deliver(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 		}
 	})
 }

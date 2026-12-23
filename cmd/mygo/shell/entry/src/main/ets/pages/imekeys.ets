@@ -21,6 +21,7 @@ let superHeld: boolean = false;
 export function imeKeyForContent(e: KeyEvent, win: number): boolean {
   const c = e.keyCode;
   const down = e.type === KeyType.Down;
+  console.info(`MYGOIME key win=${win} c=${c} ${down ? 'down' : 'up'}`);
   if (c === 2047 || c === 2048) {
     // Shift: watch for the lone tap, the language toggle. Any other key
     // between press and release makes it a plain shift (capitals).

@@ -404,13 +404,6 @@ struct Index {
 
   onImeText(): void {
     imeMirror = this.imeText;
-    // A caret move or an edit from elsewhere means the content still
-    // wants the keyboard: if the overlay lost the focus (a click on the
-    // surface took it), take it back, or the input method unbinds and
-    // Shift can no longer toggle the language.
-    if (this.imeOn && this.imeWin === 0) {
-      focusControl.requestFocus('mygoIme0');
-    }
   }
 
   aboutToAppear(): void {
@@ -509,7 +502,11 @@ struct Index {
           .caretColor(Color.Transparent)
           .defaultFocus(true)
           .enableKeyboardOnFocus(true)
+          .onFocus(() => {
+            console.info('MYGOIME focus overlay0');
+          })
           .onWillInsert((v: InsertValue): boolean => {
+            console.info(`MYGOIME insert0 off=${v.insertOffset} len=${v.insertValue.length}`);
             imeMirror = imeMirror.slice(0, v.insertOffset) + v.insertValue + imeMirror.slice(v.insertOffset);
             native.textInputEvent(JSON.stringify({
               text: v.insertValue, composing: false,
@@ -530,6 +527,7 @@ struct Index {
             // The edits onWillInsert/onWillDelete carried already match
             // the field: only what they missed (a candidate commit) is
             // sent, as the whole text replacing the field's own.
+            console.info(`MYGOIME change0 len=${v.length} mirror=${imeMirror.length}`);
             if (v !== imeMirror) {
               native.textInputEvent(JSON.stringify({ text: v, composing: false, from: 0, to: 0, win: 0, full: true }));
             }
@@ -541,12 +539,11 @@ struct Index {
             }
           })
           .onBlur(() => {
-            // The content still wants the keyboard: keep the session on
-            // the overlay, or the input method unbinds and no candidate
-            // and no Shift toggle ever comes.
-            if (this.imeOn && this.imeWin === 0) {
-              focusControl.requestFocus('mygoIme0');
-            }
+            // The focus went where the user pointed (the surface, or
+            // another window): let it stay there. The overlay takes the
+            // keyboard again when it next appears (defaultFocus), and
+            // the surface's own keys keep working meanwhile.
+            console.info('MYGOIME blur overlay0');
           })
       }
       }
