@@ -105,6 +105,14 @@ func mygo_start(filesDir *C.char) {
 	} else {
 		platform.Diagf("mygo: ohos: HOME=%q config=%q", dir, cfg)
 	}
+	// A HarmonyOS app has no command-line arguments, but ohos-go's musl
+	// runtime fills os.Args from /proc/self/cmdline, which can carry a
+	// spurious argument ("/"). Apps that treat os.Args[1] as a file to open
+	// then report a bogus error on startup. Keep only the program name.
+	if len(os.Args) > 1 {
+		platform.Diagf("mygo: ohos: ignoring startup args=%q", os.Args[1:])
+		os.Args = os.Args[:1]
+	}
 	go func() {
 		runtime.LockOSThread()
 		mainMain()
