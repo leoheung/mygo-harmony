@@ -10,6 +10,8 @@ import "C"
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -87,9 +89,22 @@ func mygo_start(filesDir *C.char) {
 	if filesDir != nil {
 		dir = C.GoString(filesDir)
 	}
-	_ = dir
 	takeDiag()
 	redirectOutput()
+	// HarmonyOS gives the app no HOME or XDG_CONFIG_HOME, and ohos-go's
+	// runtime.GOOS is "linux", so os.UserConfigDir has nothing to resolve:
+	// everything saved between launches (recent documents, settings) is lost
+	// on restart. The host's filesDir is the app's persistent private
+	// directory; use it as HOME and keep config under .config.
+	if dir != "" {
+		_ = os.Setenv("HOME", dir)
+		_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	}
+	if cfg, err := os.UserConfigDir(); err != nil {
+		platform.Diagf("mygo: ohos: UserConfigDir failed: %v (filesDir=%q)", err, dir)
+	} else {
+		platform.Diagf("mygo: ohos: HOME=%q config=%q", dir, cfg)
+	}
 	go func() {
 		runtime.LockOSThread()
 		mainMain()
