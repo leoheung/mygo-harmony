@@ -1,6 +1,6 @@
 import native from 'libentry.so';
 import { display, promptAction, window } from '@kit.ArkUI';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { picker, fileShare, fileUri, fileIo } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
@@ -236,6 +236,61 @@ async function showInFolder(ctx: common.UIAbilityContext, path: string): Promise
     console.info(`MYGOSHELL showInFolder picker answered ${uris.length} uri(s)`);
   } catch (err) {
     console.error(`MYGOSHELL showInFolder picker failed: ${JSON.stringify(err)}`);
+  }
+}
+
+// removePath deletes a file, symlink or directory tree. The persisted
+// READ|WRITE folder grant does not allow unlinking an item in a directory
+// the app's uid cannot write to (e.g. a file_manager-owned 2771 folder);
+// on API 20+ that needs a temporary DELETE_MODE grant on the target.
+// Try plain fileIo first, then ask the file manager for authMode
+// authorization on the parent folder and retry, so the user confirms the
+// delete permission once per session instead of every discard.
+async function removePath(ctx: common.UIAbilityContext, path: string): Promise<void> {
+  const denied = (err: Object): boolean => {
+    const e = err as BusinessError;
+    return e.code === 13900001 || e.code === 13900012 ||
+      JSON.stringify(err).indexOf('Permission denied') >= 0;
+  };
+  const removeTree = (p: string): void => {
+    const st = fileIo.lstatSync(p);
+    if (st.isSymbolicLink()) {
+      fileIo.unlinkSync(p);
+      return;
+    }
+    if (st.isDirectory()) {
+      const names = fileIo.listFileSync(p, { recursion: false });
+      for (let i = 0; i < names.length; i++) {
+        removeTree(p + '/' + names[i]);
+      }
+      fileIo.rmdirSync(p);
+      return;
+    }
+    fileIo.unlinkSync(p);
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      removeTree(path);
+      console.info(`MYGOSHELL removePath ok attempt=${attempt} ${path}`);
+      return;
+    } catch (err) {
+      console.warn(`MYGOSHELL removePath failed attempt=${attempt} ${path}: ${JSON.stringify(err)}`);
+      if (attempt === 1 || !denied(err)) {
+        throw err as Error;
+      }
+      const opts = new picker.DocumentSelectOptions();
+      opts.authMode = true;
+      opts.selectMode = picker.DocumentSelectMode.FOLDER;
+      opts.defaultFilePathUri = docsUri(parentDir(path));
+      const view = new picker.DocumentViewPicker(ctx);
+      try {
+        const uris = await view.select(opts);
+        console.info(`MYGOSHELL removePath authMode answered ${uris.length} uri(s)`);
+      } catch (authErr) {
+        console.error(`MYGOSHELL removePath authMode failed: ${JSON.stringify(authErr)}`);
+        throw err as Error;
+      }
+    }
   }
 }
 
@@ -486,6 +541,10 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
   }
   if (op === 'shell.showInFolder') {
     await showInFolder(ctx, args.path as string);
+    return new Empty();
+  }
+  if (op === 'shell.removePath') {
+    await removePath(ctx, args.path as string);
     return new Empty();
   }
   if (op === 'device.info') {

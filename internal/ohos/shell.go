@@ -29,4 +29,13 @@ func (shell) ShowItemInFolder(path string) {
 	_, _ = callHost("shell.showInFolder", map[string]string{"path": path})
 }
 
+// TrashItem deletes a file or folder through the host's fileIo, which can
+// ask the file manager for a temporary DELETE_MODE grant when the folder's
+// persisted READ|WRITE grant isn't enough to unlink an item. HarmonyOS has
+// no trash API, so callers ask for confirmation first.
+func (shell) TrashItem(path string) error {
+	_, err := callHost("shell.removePath", map[string]string{"path": path})
+	return err
+}
+
 func (b *backend) Shell() platform.Shell { return shell{} }
