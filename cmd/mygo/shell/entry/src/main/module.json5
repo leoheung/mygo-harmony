@@ -19,6 +19,17 @@
         // none of the persisted grants on its own, so the ability also
         // activates them at startup.
         "name": "ohos.permission.FILE_ACCESS_PERSIST"
+      },
+      {
+        // Apps that dial the network themselves (a git engine's
+        // fetch/push, an updater) need INTERNET: without it the sandbox
+        // refuses even socket(). The system resolver needs it too.
+        "name": "ohos.permission.INTERNET"
+      },
+      {
+        // net.connection's DNS and network-state calls ask for it; it is
+        // system_grant, so declaring it is enough.
+        "name": "ohos.permission.GET_NETWORK_INFO"
       }
     ],
     "abilities": [
