@@ -2,9 +2,9 @@ import native from 'libentry.so';
 import { display, promptAction, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
-import { picker, fileShare } from '@kit.CoreFileKit';
+import { picker, fileShare, fileUri, fileIo } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
-import { common } from '@kit.AbilityKit';
+import { common, Want, wantConstant } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { windowIds } from './windows';
 import { webCommand } from './webs';
@@ -166,6 +166,77 @@ async function createSubWindow(id: number, title: string, w: number, h: number):
   };
   sub.on('windowEvent', onEvent);
   subWindowEvents.set(id, onEvent);
+}
+
+// docsUri names a path in the user's own documents the way the file
+// picker does, so the file manager understands it. getUriFromPath only
+// speaks for the app's sandbox: asked about /storage/Users/... it answers
+// with a URI inside this app, which no other app can open.
+function docsUri(path: string): string {
+  if (path.startsWith('file://')) {
+    return path;
+  }
+  return 'file://docs' + path;
+}
+
+// parentDir is the folder holding a path; a folder is its own parent's
+// child, so a path ending in '/' still names the folder itself.
+function parentDir(path: string): string {
+  const trimmed = path.endsWith('/') ? path.slice(0, path.length - 1) : path;
+  const cut = trimmed.lastIndexOf('/');
+  return cut <= 0 ? '/' : trimmed.slice(0, cut);
+}
+
+// showInFolder opens the file manager on the folder holding a path, the
+// way a desktop's "Show in Folder" does. HarmonyOS has no API that
+// highlights an item, so this starts the ability that views a folder.
+// The system matches such a want in more than one shape, so each is tried
+// and logged: on a device that refuses them all, the picker opens on the
+// folder instead, which still puts the user in the right place.
+async function showInFolder(ctx: common.UIAbilityContext, path: string): Promise<void> {
+  // A file is shown by the folder holding it; a folder opens as itself.
+  let target = path;
+  try {
+    if (!fileIo.statSync(path).isDirectory()) {
+      target = parentDir(path);
+    }
+  } catch (err) {
+    console.warn(`MYGOSHELL showInFolder stat failed for ${path}: ${JSON.stringify(err)}`);
+    target = parentDir(path);
+  }
+  const uri = docsUri(target);
+  const flags = wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION |
+    wantConstant.Flags.FLAG_AUTH_WRITE_URI_PERMISSION;
+  const tries: Want[] = [
+    { action: 'ohos.want.action.viewData', uri: uri, type: 'general.folder', flags: flags },
+    { action: 'ohos.want.action.viewData', uri: uri, flags: flags },
+    { action: 'ohos.want.action.viewData', uri: uri, type: 'general.folder',
+      bundleName: 'com.huawei.hmos.files', flags: flags },
+  ];
+  for (let i = 0; i < tries.length; i++) {
+    const w = tries[i];
+    try {
+      await ctx.startAbility(w);
+      console.info(`MYGOSHELL showInFolder ok try=${i} uri=${uri}`);
+      return;
+    } catch (err) {
+      console.warn(`MYGOSHELL showInFolder try=${i} failed: ${JSON.stringify(err)}`);
+    }
+  }
+  // Nothing views the folder on this device: the picker opens on it
+  // instead, which still puts the user where the item is.
+  console.warn(`MYGOSHELL showInFolder falling back to the picker for ${uri}`);
+  const opts = new picker.DocumentSelectOptions();
+  opts.defaultFilePathUri = uri;
+  opts.selectMode = picker.DocumentSelectMode.FILE;
+  opts.maxSelectNumber = 1;
+  const view = new picker.DocumentViewPicker(ctx);
+  try {
+    const uris = await view.select(opts);
+    console.info(`MYGOSHELL showInFolder picker answered ${uris.length} uri(s)`);
+  } catch (err) {
+    console.error(`MYGOSHELL showInFolder picker failed: ${JSON.stringify(err)}`);
+  }
 }
 
 async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record<string, Object>): Promise<Object> {
@@ -370,7 +441,51 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
     return new Empty();
   }
   if (op === 'shell.open') {
-    await ctx.startAbility({ action: 'ohos.want.action.viewData', uri: args.uri as string });
+    const uri = args.uri as string;
+    try {
+      await ctx.startAbility({ action: 'ohos.want.action.viewData', uri: uri });
+      console.info(`MYGOSHELL open ok ${uri}`);
+    } catch (err) {
+      console.error(`MYGOSHELL open failed for ${uri}: ${JSON.stringify(err)}`);
+      throw err as Error;
+    }
+    return new Empty();
+  }
+  if (op === 'shell.openPath') {
+    // A path, not a link: the app that views this kind of file opens it.
+    // A folder has no viewer of its own, so it is shown as an item is.
+    const path = args.path as string;
+    let isDir = false;
+    try {
+      isDir = fileIo.statSync(path).isDirectory();
+    } catch (err) {
+      console.warn(`MYGOSHELL openPath stat failed for ${path}: ${JSON.stringify(err)}`);
+    }
+    if (isDir) {
+      await showInFolder(ctx, path);
+      return new Empty();
+    }
+    let uri = docsUri(path);
+    try {
+      uri = fileUri.getUriFromPath(path);
+    } catch (err) {
+      console.warn(`MYGOSHELL openPath sandbox uri failed for ${path}: ${JSON.stringify(err)}`);
+    }
+    try {
+      await ctx.startAbility({
+        action: 'ohos.want.action.viewData',
+        uri: uri,
+        flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION,
+      });
+      console.info(`MYGOSHELL openPath ok ${uri}`);
+    } catch (err) {
+      console.error(`MYGOSHELL openPath failed for ${uri}: ${JSON.stringify(err)}`);
+      throw err as Error;
+    }
+    return new Empty();
+  }
+  if (op === 'shell.showInFolder') {
+    await showInFolder(ctx, args.path as string);
     return new Empty();
   }
   if (op === 'device.info') {
