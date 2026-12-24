@@ -12,6 +12,15 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "requestPermissions": [
+      {
+        // Keeps the folders chosen in the file picker granted across runs,
+        // so Recent opens them without picking again; the system loads
+        // none of the persisted grants on its own, so the ability also
+        // activates them at startup.
+        "name": "ohos.permission.FILE_ACCESS_PERSIST"
+      }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",

@@ -2,7 +2,8 @@ import native from 'libentry.so';
 import { display, promptAction, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
-import { picker } from '@kit.CoreFileKit';
+import { picker, fileShare } from '@kit.CoreFileKit';
+import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { windowIds } from './windows';
@@ -11,6 +12,7 @@ import { webview } from '@kit.ArkWeb';
 import { MyGoPage } from './MyGoPage';
 import { webControllers } from './webs';
 import { imeKeyForContent } from './imekeys';
+import { persistFolderGrants } from '../grants';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 
 class Empty {}
@@ -209,6 +211,12 @@ async function handleHost(ctx: common.UIAbilityContext, op: string, args: Record
     }
     const view = new picker.DocumentViewPicker(ctx);
     const uris = await view.select(opts);
+    if (args.dir as boolean) {
+      // The picker grants a temporary permission that dies with this
+      // run; persist it, so Recent opens the folder without picking
+      // the same folder again after a restart.
+      await persistFolderGrants(ctx, uris);
+    }
     // Picker answers with file://docs/<abs path> URIs; turn them into the
     // plain filesystem paths the app reads.
     const paths = uris.map((u: string) =>
